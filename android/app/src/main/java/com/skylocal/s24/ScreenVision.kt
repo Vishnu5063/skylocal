@@ -36,7 +36,7 @@ object ScreenVision {
             val image = InputImage.fromBitmap(bitmap, 0)
             recognizer.process(image)
                 .addOnSuccessListener { result ->
-                    if (cont.isActive) cont.resume(result.text?.trim().orEmpty())
+                    if (cont.isActive) cont.resume(result.text.trim())
                 }
                 .addOnFailureListener {
                     if (cont.isActive) cont.resume("")

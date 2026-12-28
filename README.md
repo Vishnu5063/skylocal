@@ -20,20 +20,19 @@ Open PowerShell and paste this single line — it downloads SkyLocal, starts Oll
 irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.ps1 | iex
 ```
 
-### Samsung Galaxy S24 & Tab S9 FE (v4.0 Standalone APK — Screen Vision, PDF/DOCX Studio & Live Research!)
-Download **`SkyLocal-S24-v4.0.apk`** directly on your S24 or Tab S9 FE:  
-**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v4.0.apk**
-*(Previous releases in `releases/`: `v3.0`, `v2.0`, `v1.0`.)*
+### Samsung Galaxy S24 & Tab S9 FE (v5.0 Standalone APK — Zero-Picker Voice PDF, AI Email & Bulk Task Chains!)
+Download **`SkyLocal-S24-v5.0.apk`** (~33 MB) directly on your S24 **and** Tab S9 FE:  
+**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v5.0.apk**
+*(Previous releases in `releases/`: `v4.0`, `v3.0`, `v2.0`, `v1.0`.)*
 1. Install the APK and tap **Download Qwen2.5 3B (1.96 GB — Smartest for S24)**, **1.5B (1.04 GB — Balanced / Fast)**, or **0.5B (468 MB — Ultra Fast / Tab S9 FE)** once — embedded `llama.cpp`, **no PC, no cloud, zero token limits**.
-2. Enable the one-time permissions: **Screen Control & Vision (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Allow Floating Bar Over Apps**, **Allow Mic, Contacts & Alerts**, and **Allow All Files Access** *(to scan Downloads/Documents/WhatsApp for `.docx` & `.pdf` files automatically)*.
+2. Enable the one-time permissions: **Screen Control & Vision (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Allow Floating Bar Over Apps**, **Allow Mic, Contacts & Alerts**, and **Allow All Files Access** *(lets voice commands scan Downloads/Documents/WhatsApp/Telegram automatically with zero picker!)*.
 3. Tap **Start Floating Bar** (`Live ●` listens continuously; tap **`See`** anytime to analyze the live screen):
-   - **Screen Vision & OCR:** `what is on screen`, `analyze screen`, `explain this`, `translate screen`, `copy screen` *(uses `AccessibilityService.takeScreenshot` + bundled ML Kit OCR + UI tree offline; sends real JPEG pixels when linked to a PC/remote vision model like `qwen3-vl:2b`)*
-   - **Documents & PDF Studio (on-device, private):** `find docx`, `find resume pdf`, `open latest pdf`, `summarize latest pdf` *(digital + scanned PDFs via OCR, plus `.docx`)*, `merge 2 pdfs` *(plus 1-tap multi-file picker inside SkyLocal)*, `open it`
-   - **Safe Forwarding (always confirms first):** `forward email to name@gmail.com`, `forward this to Rahul`, `forward this`, or **Email / Forward** inside the app
-   - **Live Research & Topic Briefings:** `research best phone under 30000`, `latest news India` *(Google News `en-IN` RSS + DuckDuckGo + Wikipedia + top-3 page reader)*, `follow AI news`, `brief me`, `my topics`, `stop tracking ...`, `weather in Hyderabad`
-   - **Open & Close Apps, UI & Tools:** `open YouTube`, `close YouTube`, `close this app`, `close all apps`, `show numbers` → `tap 4`, `scroll down`, `again`, `call Mom`, `set alarm 7 am`, `timer 10 min`, `battery`, `flashlight on/off`, clipboard, calculator, notes & memory
-   - **Emergency Stop:** say `stop` / `ruko` or tap **Stop**.
-4. *(Optional)* Switch provider in **5. Voice, Safety & Optional Vision Server** to **PC Ollama** (`qwen3-vl:2b`) or an **OpenAI-Compatible Server** (URL + model + API key) for real multimodal cloud/PC image vision and larger models.
+   - **Bulk Chained Tasks (one sentence!):** `"merge resume and marksheet pdfs and email them to hr@company.com"`, `"summarize invoice pdf and save as note"`, `"set alarm 7 am and flashlight off and close all apps"`
+   - **Zero-Picker PDF & DOCX:** `"find docx"`, `"open resume pdf"`, `"summarize invoice pdf"` *(digital + scanned PDFs via OCR)*, `"merge resume and cover letter pdfs"`, `"merge latest 2 pdfs"`, `"open it"`
+   - **AI Email Drafting, WhatsApp & Calls:** `"write an email to hr@company.com saying I need leave tomorrow"`, `"whatsapp Rahul saying reached home"` *(opens direct chat)*, `"call Mom"` *(always shows Allow/Deny confirmation before sending/dialing)*
+   - **One-Word Workflows (Opensky-style):** `"morning"`, `"clean phone"`, `"save workflow study as open YouTube and volume down"`, `"run study"`
+   - **Screen Vision, Live Research & Apps:** `"what is on screen"`, `"analyze screen"`, `"research ..."`, `"latest news India"`, `"follow AI news"`, `"brief me"`, `"open YouTube"`, `"close YouTube"`, `"close all apps"`, `"stop"` / `"ruko"`
+4. *(Optional)* Switch provider in **5. Voice, Safety & Optional Vision Server** to **PC Ollama** (`qwen3-vl:2b`) or an **OpenAI-Compatible Server** (URL + model + API key) for multimodal image vision and larger models.
 
 ### 1. Start the App (Manual / Already Downloaded)
 - **macOS / Linux:**

@@ -41,7 +41,16 @@ data class CommandOutcome(
     val forwardTrigger: Boolean = false,
     val trackTopic: String? = null,
     val untrackTopic: String? = null,
-    val checkBriefings: Boolean = false
+    val checkBriefings: Boolean = false,
+    val mergePdfNames: List<String> = emptyList(),
+    val emailDraftTo: String? = null,
+    val emailDraftInstruction: String? = null,
+    val whatsappContact: String? = null,
+    val whatsappMsg: String? = null,
+    val saveLastNote: Boolean = false,
+    val runWorkflow: String? = null,
+    val saveWorkflowName: String? = null,
+    val saveWorkflowSteps: String? = null
 )
 
 class CommandEngine(private val context: Context, private val prefs: Prefs) {
@@ -153,11 +162,98 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
             return CommandOutcome("Checking your latest briefings…", checkBriefings = true)
         }
 
-        // Document & PDF Studio: merge PDFs
+        // Saved one-word bulk workflows (Opensky-style macro sequences!)
+        Regex("^(?:save workflow|create workflow|workflow)\\s+([a-z0-9 ]+?)\\s+(?:as|=|:)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                return CommandOutcome(
+                    "Saved workflow '${m.groupValues[1].trim()}'!",
+                    saveWorkflowName = m.groupValues[1].trim(),
+                    saveWorkflowSteps = m.groupValues[2].trim()
+                )
+            }
+        if (low in setOf("my workflows", "list workflows", "workflows")) {
+            val wfs = TaskChain.listWorkflows(context)
+            return CommandOutcome(wfs.joinToString(" • ") { "${it.first} (${it.second})" })
+        }
+        Regex("^(?:run workflow|run|do routine)\\s+(.+)$", RegexOption.IGNORE_CASE).find(low)?.let { m ->
+            val wf = m.groupValues[1].trim()
+            if (TaskChain.getWorkflow(context, wf) != null) {
+                return CommandOutcome("Running workflow '$wf'…", runWorkflow = wf)
+            }
+        }
+        if (low in setOf("morning", "morning routine", "morning briefing", "clean phone", "cleanup", "sleep mode")) {
+            return CommandOutcome("Running '$low'…", runWorkflow = low)
+        }
+
+        // Save previous step's summary / screen / research output directly as a note
+        if (low in setOf("save as note", "save as a note", "save it as note", "save it as a note", "save that", "save summary", "save note")) {
+            return CommandOutcome("Saving last result as note…", saveLastNote = true)
+        }
+
+        // Document & PDF Studio: merge NAMED PDFs completely by voice (zero app opening / zero picker!)
+        Regex("^(?:merge|combine|join)\\s+(.+?)\\s+pdfs?$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val body = m.groupValues[1].trim()
+            val bodyLow = body.lowercase(Locale.US)
+            val countOnly = Regex("^(?:(?:my|the|latest|last)\\s+)?(\\d+)$").find(bodyLow)
+            if (countOnly != null) {
+                val cnt = countOnly.groupValues[1].toIntOrNull()?.coerceIn(2, 10) ?: 2
+                return CommandOutcome("Merging latest $cnt PDFs…", mergePdfsCount = cnt)
+            }
+            if (bodyLow in setOf("my", "the", "latest", "last", "recent", "these", "them")) {
+                return CommandOutcome("Merging latest 2 PDFs…", mergePdfsCount = 2)
+            }
+            val names = body.split(Regex("\\s*(?:,|&|\\band\\b|\\bwith\\b)\\s*", RegexOption.IGNORE_CASE))
+                .map { it.trim() }.filter { it.isNotBlank() }
+            if (names.size >= 2) {
+                return CommandOutcome("Finding & merging ${names.joinToString(" + ")}…", mergePdfNames = names)
+            }
+        }
         Regex("^(?:merge|combine|join)\\s+(?:(?:my|the|latest|last)\\s+)?(?:(\\d+)\\s+)?pdfs?$", RegexOption.IGNORE_CASE)
             .find(low)?.let { m ->
                 val cnt = m.groupValues[1].toIntOrNull()?.coerceIn(2, 10) ?: 2
                 return CommandOutcome("Preparing to merge $cnt PDFs…", mergePdfsCount = cnt)
+            }
+
+        // Voice-First AI Email Composer ("write email to hr@co.com saying leave tomorrow", "email Rahul about invoice")
+        Regex("^(?:write|type|draft|compose|send)\\s+(?:an?\\s+)?(?:e?mail|mail)\\s+(?:to\\s+)?([^\\s]+)(?:\\s+(?:saying|about|that|body|with)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val target = m.groupValues[1].trim().trimEnd(',', '.')
+                val instruction = m.groupValues[2].trim()
+                val email = if (target.contains("@")) target else ComposerTools.findContactEmail(context, target)?.second
+                if (email != null) {
+                    return CommandOutcome(
+                        "Drafting email to $email…",
+                        emailDraftTo = email,
+                        emailDraftInstruction = instruction.ifBlank { "Include the latest summary or attached document." }
+                    )
+                } else {
+                    return CommandOutcome("No email found for '$target'. Say the email address or add it to Contacts.")
+                }
+            }
+        Regex("^(?:e?mail|mail)\\s+([^\\s]+)\\s+(?:saying|about|that)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val target = m.groupValues[1].trim()
+                val instruction = m.groupValues[2].trim()
+                val email = if (target.contains("@")) target else ComposerTools.findContactEmail(context, target)?.second
+                if (email != null) {
+                    return CommandOutcome(
+                        "Drafting email to $email…",
+                        emailDraftTo = email,
+                        emailDraftInstruction = instruction
+                    )
+                }
+            }
+
+        // Direct WhatsApp chat to a specific contact ("whatsapp Rahul saying I reached home")
+        Regex("^(?:send\\s+)?(?:whatsapp|wa)(?:\\s+message)?\\s+(?:to\\s+)?([A-Za-z0-9+]+)\\s+(?:saying|that|:)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val who = m.groupValues[1].trim()
+                val msg = m.groupValues[2].trim()
+                return CommandOutcome(
+                    "Opening WhatsApp to $who…",
+                    whatsappContact = who,
+                    whatsappMsg = msg
+                )
             }
 
         // Document & PDF Studio: summarize PDF / DOCX / latest doc

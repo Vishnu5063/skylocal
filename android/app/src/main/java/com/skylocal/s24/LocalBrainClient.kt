@@ -191,6 +191,25 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
         return analyzeTextPrompt(context, prefs, RESEARCH_SYSTEM, userPrompt, maxTokens = 220)
     }
 
+    private fun appCardHint(appPkg: String): String {
+        val p = appPkg.lowercase()
+        return when {
+            p.contains("com.google.android.gm") ->
+                "APP CARD (Gmail): 'Compose' starts a new mail; fill 'To', 'Subject', 'Compose email'; tap paperclip to attach; ALWAYS ask_user before tapping Send."
+            p.contains("whatsapp") ->
+                "APP CARD (WhatsApp): search contact name, tap chat, type in 'Message' box, tap paperclip to attach PDF/file; ALWAYS ask_user before tapping Send."
+            p.contains("youtube") ->
+                "APP CARD (YouTube): tap 'Search' icon (top right), type query, tap first video result; scroll down to browse more."
+            p.contains("chrome") || p.contains("browser") ->
+                "APP CARD (Browser): tap address/search bar to navigate or search; scroll down to read articles."
+            p.contains("messaging") || p.contains("mms") ->
+                "APP CARD (Messages): open conversation, type in text box; ALWAYS ask_user before tapping Send."
+            p.contains("myfiles") || p.contains("documentsui") ->
+                "APP CARD (Files): tap Downloads/Documents or Search icon to locate PDF/DOCX files."
+            else -> ""
+        }
+    }
+
     suspend fun planNextStep(
         context: Context,
         prefs: Prefs,
@@ -203,10 +222,12 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
         maxSteps: Int
     ): Result<BrainDecision> {
         val hist = formatHistory()
+        val card = appCardHint(appPkg)
         val userPrompt = buildString {
             append("GOAL: ").append(goal).append('\n')
             append("STEP: ").append(step).append('/').append(maxSteps).append('\n')
             append("CURRENT APP: ").append(appPkg).append('\n')
+            if (card.isNotBlank()) append(card).append('\n')
             if (hist.isNotBlank()) {
                 append("RECENT CHAT:\n").append(hist).append('\n')
             }

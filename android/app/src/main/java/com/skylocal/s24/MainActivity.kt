@@ -134,13 +134,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "SkyLocal S24  v4.0"
+            text = "SkyLocal S24  v5.0"
             setTextColor(Color.parseColor("#F2F4F7"))
             textSize = 24f
             paint.isFakeBoldText = true
         })
         root.addView(TextView(this).apply {
-            text = "Continuous voice, live Screen Vision + OCR, DOCX/PDF Studio, PDF Merger, safe Email/Message Forwarding & Topic Briefings."
+            text = "Zero-picker voice PDF merge/summarize, AI email drafting, direct WhatsApp/calls, bulk multi-step chaining, Screen Vision & live research."
             setTextColor(Color.parseColor("#9BA5B4"))
             textSize = 13f
             setPadding(0, dp(4), 0, dp(16))
@@ -501,15 +501,15 @@ class MainActivity : AppCompatActivity() {
             background = cardBg()
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        helpCard.addView(sectionTitle("Everything You Can Say (SkyLocal v4.0)"))
+        helpCard.addView(sectionTitle("Everything You Can Say (SkyLocal v5.0)"))
         helpCard.addView(TextView(this).apply {
-            text = "• Screen Vision: tap 'See' or say \"what is on screen\", \"analyze screen\", \"explain this\", \"translate screen\", \"copy screen\"\n" +
-                "• Files & PDFs: \"find docx\", \"find resume pdf\", \"open latest pdf\", \"summarize latest pdf\", \"merge 2 pdfs\", \"open it\"\n" +
-                "• Forward Safely: \"forward email to name@gmail.com\", \"forward this to Rahul\", \"forward this\" (asks confirmation first)\n" +
-                "• Research & Alerts: \"research ...\", \"latest news India\", \"follow AI news\", \"brief me\", \"my topics\", \"weather in Hyderabad\"\n" +
-                "• Open & Close Apps: \"open YouTube\", \"close YouTube\", \"close this app\", \"close all apps\", \"youtube band karo\"\n" +
-                "• Screen UI & Calls: \"show numbers\" → \"tap 4\", \"scroll down\", \"again\", \"call Mom\", \"alarm 7 am\", \"timer 10 min\", \"battery\", \"flashlight on\"\n" +
-                "• Emergency Stop: say \"stop\" / \"ruko\" or tap Stop."
+            text = "• Bulk Task Chains: \"merge resume and marksheet pdfs and email them to hr@company.com\", \"summarize invoice pdf and save as note\", \"set alarm 7 am and close all apps\"\n" +
+                "• Zero-Picker PDF & DOCX: \"find docx\", \"open resume pdf\", \"summarize invoice pdf\", \"merge resume and cover letter pdfs\", \"merge latest 2 pdfs\"\n" +
+                "• Email, WhatsApp & Calls: \"write an email to hr@company.com saying I need leave tomorrow\", \"whatsapp Rahul saying reached home\", \"call Mom\" *(confirms safely before sending/dialing)*\n" +
+                "• One-Word Workflows: \"morning\", \"clean phone\", \"save workflow study as open YouTube and volume down\", \"run study\"\n" +
+                "• Screen Vision: tap 'See' or say \"what is on screen\", \"analyze screen\", \"explain this\", \"translate screen\", \"copy screen\"\n" +
+                "• Live Research & Alerts: \"research ...\", \"latest news India\", \"follow AI news\", \"brief me\", \"weather in Hyderabad\"\n" +
+                "• Open/Close Apps & UI: \"open YouTube\", \"close YouTube\", \"close all apps\", \"show numbers\" → \"tap 4\", \"stop\" / \"ruko\"."
             setTextColor(Color.parseColor("#B8C2D1"))
             textSize = 12.2f
             setLineSpacing(dp(4).toFloat(), 1.0f)

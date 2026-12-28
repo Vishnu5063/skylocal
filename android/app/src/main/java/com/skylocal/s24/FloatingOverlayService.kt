@@ -246,7 +246,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         bar.addView(stopBtn, lpWrap())
 
         val status = TextView(this).apply {
-            text = "SkyLocal v4.0 ready  •  drag to move"
+            text = "SkyLocal v5.0 ready  •  drag to move"
             setTextColor(Color.parseColor("#A5B0BF"))
             textSize = 11f
             setPadding(dp(4), dp(4), dp(4), 0)
@@ -620,6 +620,8 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    @Volatile private var lastResearchSummary: String = ""
+
     private fun handleCommand(cmd: String) {
         val low = cmd.lowercase(Locale.US).trim(' ', '.', '!', '?')
         if (low in setOf("stop", "cancel", "ruko", "halt", "stop listening", "pause mic")) {
@@ -627,6 +629,87 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
+        // Split compound bulk commands ("merge A and B pdfs and email to hr@co.com", "set alarm 7 am and close all apps")
+        val parts = TaskChain.splitCompoundTasks(cmd)
+        if (parts.size > 1) {
+            agentJob?.cancel()
+            agentJob = scope.launch {
+                runTaskChain(parts)
+            }
+            return
+        }
+
+        dispatchSingleCommand(cmd)
+    }
+
+    private suspend fun runTaskChain(steps: List<String>) {
+        setStatus("Running ${steps.size}-step task…")
+        for ((idx, step) in steps.withIndex()) {
+            setStatus("Task ${idx + 1}/${steps.size}: ${step.take(36)}…")
+            val out = engine.executeLocal(step)
+            if (out.clearMarks) mainHandler.post { badgesView?.clear() }
+            out.showNumbers?.let { n -> mainHandler.post { badgesView?.showNodes(n) } }
+            out.highlightNode?.let { n -> mainHandler.post { badgesView?.flashHighlight(n) } }
+
+            if (out.needsApproval && out.approvalAction != null) {
+                showApproval(out.message, out.approvalReason) {
+                    val res = out.approvalAction.invoke()
+                    setStatus(res, true)
+                }
+                return // Pause chain cleanly on confirmation gate
+            }
+            when {
+                out.saveWorkflowName != null && out.saveWorkflowSteps != null -> {
+                    TaskChain.saveWorkflow(this, out.saveWorkflowName, out.saveWorkflowSteps)
+                    setStatus(out.message, true)
+                }
+                out.runWorkflow != null -> {
+                    val wfSteps = TaskChain.getWorkflow(this, out.runWorkflow)
+                    if (wfSteps != null) runTaskChain(TaskChain.splitCompoundTasks(wfSteps))
+                }
+                out.saveLastNote -> saveLastResultAsNote()
+                out.mergePdfNames.isNotEmpty() -> mergeNamedPdfsSuspend(out.mergePdfNames)
+                out.mergePdfsCount > 0 -> mergeLatestPdfsSuspend(out.mergePdfsCount)
+                out.summarizeDocQuery != null -> summarizeDocSuspend(out.summarizeDocQuery, out.summarizeDocExts)
+                out.findFileQuery != null -> findFilesSuspend(out.findFileQuery, out.findFileExts)
+                out.openDocQuery != null -> openDocSuspend(out.openDocQuery, out.openDocExts)
+                out.emailDraftTo != null -> {
+                    draftEmailSuspend(out.emailDraftTo, out.emailDraftInstruction.orEmpty())
+                    return // Wait for user to review & tap Allow/Send
+                }
+                out.whatsappContact != null && out.whatsappMsg != null -> {
+                    openWhatsAppDirectGated(out.whatsappContact, out.whatsappMsg)
+                    return
+                }
+                out.forwardTrigger -> {
+                    runForwardTask(out.forwardEmailTo, out.forwardMsgTo, out.forwardBody)
+                    return
+                }
+                out.analyzeScreenQuestion != null -> analyzeScreenSuspend(out.analyzeScreenQuestion)
+                out.weatherQuery != null -> {
+                    val w = withContext(Dispatchers.IO) { WebResearch.fetchWeather(out.weatherQuery) }
+                    val msg = w ?: "Couldn't fetch weather right now."
+                    lastResearchSummary = msg
+                    setStatus(msg, speakIt = idx == steps.lastIndex)
+                }
+                out.researchQuery != null -> researchSuspend(out.researchQuery, out.deepResearch)
+                out.trackTopic != null -> trackTopicSuspend(out.trackTopic)
+                out.checkBriefings -> checkBriefingsSuspend()
+                out.closeAllApps || out.closeAppLabel != null -> closeAppSuspend(out.closeAppLabel, out.closeAppPkg, out.closeAllApps)
+                out.runGoal != null -> {
+                    runAutonomousGoal(out.runGoal)
+                    return
+                }
+                else -> {
+                    LocalBrainClient.recordTurn(step, out.message)
+                    setStatus(out.message, speakIt = idx == steps.lastIndex)
+                }
+            }
+            delay(450)
+        }
+    }
+
+    private fun dispatchSingleCommand(cmd: String) {
         val out = engine.executeLocal(cmd)
         if (out.clearMarks) badgesView?.clear()
         out.showNumbers?.let { badgesView?.showNodes(it) }
@@ -637,6 +720,45 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                 val res = out.approvalAction.invoke()
                 setStatus(res, true)
             }
+            return
+        }
+
+        if (out.saveWorkflowName != null && out.saveWorkflowSteps != null) {
+            TaskChain.saveWorkflow(this, out.saveWorkflowName, out.saveWorkflowSteps)
+            setStatus(out.message, true)
+            return
+        }
+
+        if (out.runWorkflow != null) {
+            val wf = TaskChain.getWorkflow(this, out.runWorkflow)
+            if (wf == null) {
+                setStatus("Workflow '${out.runWorkflow}' not found.", true)
+                return
+            }
+            agentJob?.cancel()
+            agentJob = scope.launch { runTaskChain(TaskChain.splitCompoundTasks(wf)) }
+            return
+        }
+
+        if (out.saveLastNote) {
+            saveLastResultAsNote()
+            return
+        }
+
+        if (out.mergePdfNames.isNotEmpty()) {
+            agentJob?.cancel()
+            agentJob = scope.launch { mergeNamedPdfsSuspend(out.mergePdfNames) }
+            return
+        }
+
+        if (out.emailDraftTo != null) {
+            agentJob?.cancel()
+            agentJob = scope.launch { draftEmailSuspend(out.emailDraftTo, out.emailDraftInstruction.orEmpty()) }
+            return
+        }
+
+        if (out.whatsappContact != null && out.whatsappMsg != null) {
+            openWhatsAppDirectGated(out.whatsappContact, out.whatsappMsg)
             return
         }
 
@@ -708,6 +830,198 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
 
         LocalBrainClient.recordTurn(cmd, out.message)
         setStatus(out.message, speakIt = true)
+    }
+
+    private fun saveLastResultAsNote() {
+        val text = DocumentTools.lastSummary.ifBlank {
+            lastResearchSummary.ifBlank { ScreenVision.lastScreenText }
+        }.trim()
+        if (text.isBlank()) {
+            setStatus("Nothing to save yet — summarize a PDF, research, or analyze screen first.", true)
+            return
+        }
+        engine.memory.addNote(text.take(500))
+        setStatus("Saved as note (${text.take(40)}…)", true)
+    }
+
+    private suspend fun mergeNamedPdfsSuspend(names: List<String>) {
+        setStatus("Finding ${names.joinToString(" & ")} PDFs…")
+        val docs = withContext(Dispatchers.IO) { DocumentTools.findNamedPdfs(this@FloatingOverlayService, names) }
+        if (docs.size < 2) {
+            val foundStr = docs.joinToString(", ") { it.name }.ifBlank { "none" }
+            val hint = if (!DocumentTools.hasAllFilesAccess()) " Enable All Files Access in SkyLocal once." else ""
+            setStatus("Found ${docs.size}/${names.size} PDFs ($foundStr). Need at least 2.$hint", true)
+            return
+        }
+        setStatus("Merging ${docs.joinToString(" + ") { it.name }}…")
+        val res = DocumentTools.mergePdfs(this@FloatingOverlayService, docs.map { it.uri })
+        res.onSuccess { merged ->
+            val joined = docs.joinToString(" + ") { it.name }
+            showAnswerCard("Merged PDF Ready", "Combined: $joined\n\nSaved: ${merged.path}\n(${merged.sizeKb} KB)", null)
+            setStatus("Merged into ${merged.name}!", false)
+            speakReply("Merged ${docs.size} PDFs into ${merged.name}.")
+        }.onFailure { err ->
+            setStatus(err.message ?: "Merge failed.", true)
+        }
+    }
+
+    private suspend fun mergeLatestPdfsSuspend(count: Int) {
+        val pdfs = withContext(Dispatchers.IO) {
+            DocumentTools.findFiles(this@FloatingOverlayService, "", setOf("pdf")).take(count)
+        }
+        if (pdfs.size < 2) {
+            setStatus("Need at least 2 PDFs found (check All Files Access).", true)
+            return
+        }
+        setStatus("Merging ${pdfs.size} PDFs…")
+        val res = DocumentTools.mergePdfs(this@FloatingOverlayService, pdfs.map { it.uri })
+        res.onSuccess { merged ->
+            showAnswerCard("Merged PDF Ready", "Combined: ${pdfs.joinToString(" + ") { it.name }}\nSaved: ${merged.path}", null)
+            setStatus("Merged into ${merged.name}!", false)
+            speakReply("Merged ${pdfs.size} PDFs into ${merged.name}.")
+        }.onFailure { err ->
+            setStatus(err.message ?: "Merge failed.", true)
+        }
+    }
+
+    private suspend fun draftEmailSuspend(toEmail: String, instruction: String) {
+        setStatus("Drafting email to $toEmail…")
+        val lowInst = instruction.lowercase(Locale.US)
+        val wantsAttach = lowInst.contains("pdf") || lowInst.contains("file") || lowInst.contains("attach") ||
+            lowInst.contains("resume") || lowInst.contains("merged") || lowInst.contains("document") ||
+            (lowInst.contains("them") && DocumentTools.lastDoc != null)
+        val attach = if (wantsAttach) DocumentTools.lastDoc else null
+        val ctxText = when {
+            lowInst.contains("summary") || lowInst.contains("this") -> DocumentTools.lastSummary.ifBlank { lastResearchSummary.ifBlank { ScreenVision.lastScreenText } }
+            else -> ""
+        }
+        val draft = withContext(Dispatchers.IO) {
+            ComposerTools.buildEmailDraft(this@FloatingOverlayService, prefs, toEmail, instruction, ctxText, attach)
+        }
+        val preview = "To: ${draft.toEmail}\nSubject: ${draft.subject}\n\n${draft.body.take(260)}" +
+            (if (draft.attachment != null) "\n\n📎 ${draft.attachment.name}" else "")
+        showApproval("Ready to open email draft?", preview.take(360)) {
+            val msg = ComposerTools.openEmailCompose(this, draft)
+            setStatus(msg, true)
+        }
+    }
+
+    private fun openWhatsAppDirectGated(who: String, msg: String) {
+        val phone = if (who.replace(" ", "").matches(Regex("[+0-9\\-]{8,}"))) {
+            who
+        } else {
+            PhoneTools.findContactNumber(this, who)?.second.orEmpty()
+        }
+        showApproval("WhatsApp to $who?", "Message: ${msg.take(120)}") {
+            val res = if (phone.isNotBlank()) ComposerTools.openWhatsAppDirect(this, phone, msg)
+            else PhoneTools.sendWhatsAppIntent(this, msg)
+            setStatus(res, true)
+        }
+    }
+
+    private suspend fun findFilesSuspend(query: String, exts: Set<String>) {
+        val list = withContext(Dispatchers.IO) { DocumentTools.findFiles(this@FloatingOverlayService, query, exts) }
+        if (list.isEmpty()) {
+            setStatus("No matching files found.", true)
+            return
+        }
+        showAnswerCard("Found ${list.size} file(s)", list.take(10).mapIndexed { i, d -> "${i + 1}. ${d.name} (${d.sizeKb} KB)" }.joinToString("\n"), null)
+        setStatus("Found ${list.size} file(s)", false)
+    }
+
+    private suspend fun openDocSuspend(query: String, exts: Set<String>) {
+        val target = if (query == "__last__") DocumentTools.lastDoc else withContext(Dispatchers.IO) {
+            DocumentTools.findFiles(this@FloatingOverlayService, query, exts).firstOrNull()
+        }
+        if (target == null) setStatus("Document not found.", true)
+        else setStatus(DocumentTools.openDoc(this@FloatingOverlayService, target), true)
+    }
+
+    private suspend fun summarizeDocSuspend(query: String, exts: Set<String>) {
+        val target = withContext(Dispatchers.IO) {
+            if (query.isBlank() && DocumentTools.lastDoc != null && (exts.isEmpty() || DocumentTools.lastDoc!!.ext in exts)) DocumentTools.lastDoc
+            else DocumentTools.findFiles(this@FloatingOverlayService, query, exts).firstOrNull()
+        }
+        if (target == null) { setStatus("Document not found.", true); return }
+        val res = DocumentTools.summarizeDocument(this@FloatingOverlayService, prefs, target.name, target.uri)
+        res.onSuccess { r ->
+            showAnswerCard(r.name, r.summary, null)
+            setStatus("Summarized ${r.name}", false)
+            speakReply(r.summary.take(180))
+        }.onFailure { err -> setStatus(err.message ?: "Summary failed.", true) }
+    }
+
+    private suspend fun analyzeScreenSuspend(question: String) {
+        val svc = SkyAccessibilityService.instance
+        mainHandler.post { pillView?.visibility = View.INVISIBLE }
+        delay(140)
+        val result = withContext(Dispatchers.IO) {
+            ScreenVision.captureAndAnalyze(this@FloatingOverlayService, svc, prefs, question)
+        }
+        mainHandler.post { pillView?.visibility = View.VISIBLE }
+        lastResearchSummary = result.explanation
+        showAnswerCard("Screen Analysis", result.explanation, null)
+        speakReply(result.explanation.take(190))
+    }
+
+    private suspend fun researchSuspend(query: String, deep: Boolean) {
+        val res = withContext(Dispatchers.IO) {
+            WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, query, deep)
+        }
+        lastResearchSummary = res.summary
+        showAnswerCard(query.take(42), res.summary, res.sources.firstOrNull()?.url)
+        speakReply(res.summary.take(180))
+    }
+
+    private suspend fun trackTopicSuspend(topic: String) {
+        engine.memory.addTopic(topic)
+        ResearchBriefingWorker.schedule(this@FloatingOverlayService)
+        val res = withContext(Dispatchers.IO) {
+            WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, "latest news $topic", false)
+        }
+        if (res.sources.isNotEmpty()) {
+            engine.memory.saveDigest(topic, res.summary)
+            lastResearchSummary = res.summary
+            showAnswerCard("Tracking: $topic", res.summary, res.sources.first().url)
+        } else setStatus("Now tracking '$topic'.", false)
+    }
+
+    private suspend fun checkBriefingsSuspend() {
+        val topics = engine.memory.getTopics()
+        if (topics.isEmpty()) { setStatus("No tracked topics yet.", false); return }
+        val parts = mutableListOf<String>()
+        for (t in topics.take(3)) {
+            val res = withContext(Dispatchers.IO) { WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, "latest updates $t", false) }
+            if (res.sources.isNotEmpty()) {
+                engine.memory.saveDigest(t, res.summary)
+                parts.add("• $t: ${res.summary.take(200)}")
+            }
+        }
+        val msg = parts.joinToString("\n\n").ifBlank { "No updates reachable right now." }
+        lastResearchSummary = msg
+        showAnswerCard("Your Research Briefing", msg, null)
+        speakReply(msg.take(180))
+    }
+
+    private suspend fun closeAppSuspend(label: String?, pkg: String?, closeAll: Boolean) {
+        val svc = SkyAccessibilityService.instance ?: return
+        val dm = resources.displayMetrics
+        if (closeAll) {
+            svc.globalRecents()
+            delay(560)
+            if (!svc.tapCloseAllInRecents()) { delay(300); svc.tapCloseAllInRecents() }
+            setStatus("Closed all recent apps.", false)
+        } else {
+            val prevPkg = svc.currentPackage
+            val wasFg = pkg != null && prevPkg.equals(pkg, ignoreCase = true)
+            svc.globalRecents()
+            delay(560)
+            val card = if (!label.isNullOrBlank() && label != "__current__") svc.findRecentsCardBounds(label) else null
+            if (card != null) svc.flingUpAt(card.centerX().toFloat(), maxOf(card.centerY().toFloat(), dm.heightPixels * 0.54f))
+            else if (wasFg || label == "__current__") svc.flingUpAt(dm.widthPixels * 0.5f, dm.heightPixels * 0.56f)
+            delay(320)
+            svc.globalHome()
+        }
     }
 
     private fun runAnalyzeScreenTask(question: String) {
@@ -1022,6 +1336,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                 WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, query, deepRead)
             }
             LocalBrainClient.recordTurn(query, result.summary.take(140))
+            lastResearchSummary = result.summary
             val tag = if (result.usedAi) "Web + Local AI" else "Live Web Snippets"
             showAnswerCard(
                 title = "${result.query.take(42)}  •  $tag",

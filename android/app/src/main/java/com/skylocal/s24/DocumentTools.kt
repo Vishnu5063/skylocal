@@ -58,6 +58,7 @@ object DocumentTools {
 
     @Volatile private var initialized = false
     @Volatile var lastDoc: LocalDoc? = null
+    @Volatile var lastSummary: String = ""
     @Volatile var lastResults: List<LocalDoc> = emptyList()
 
     fun ensureInit(context: Context) {
@@ -84,6 +85,36 @@ object DocumentTools {
         }
     }
 
+    private fun normalizeName(s: String): String {
+        return s.lowercase(Locale.US).replace(Regex("[_\\-.]+"), " ").replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun matchesQuery(filename: String, rawQuery: String): Boolean {
+        if (rawQuery.isBlank()) return true
+        val normFile = normalizeName(filename)
+        val normFileCompact = normFile.replace(" ", "")
+        val normQ = normalizeName(rawQuery)
+        if (normFile.contains(normQ) || normFileCompact.contains(normQ.replace(" ", ""))) return true
+        val tokens = normQ.split(" ").filter { it.length >= 2 }
+        return tokens.isNotEmpty() && tokens.all { normFile.contains(it) || normFileCompact.contains(it) }
+    }
+
+    /** Voice-first multi-PDF lookup: finds best matching PDF for each spoken name (e.g. ["resume", "marksheet"]). */
+    fun findNamedPdfs(context: Context, names: List<String>): List<LocalDoc> {
+        val picked = mutableListOf<LocalDoc>()
+        val usedPaths = mutableSetOf<String>()
+        for (raw in names) {
+            val cleaned = raw.replace(Regex("\\b(pdf|pdfs|file|my|the)\\b", RegexOption.IGNORE_CASE), "").trim()
+            if (cleaned.isEmpty()) continue
+            val match = findFiles(context, cleaned, setOf("pdf")).firstOrNull { it.path !in usedPaths }
+            if (match != null) {
+                usedPaths.add(match.path)
+                picked.add(match)
+            }
+        }
+        return picked
+    }
+
     fun findFiles(
         context: Context,
         query: String = "",
@@ -98,7 +129,7 @@ object DocumentTools {
             val name = file.name
             val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
             if (wantExts.isNotEmpty() && ext !in wantExts) return
-            if (q.isNotEmpty() && !name.lowercase(Locale.US).contains(q)) return
+            if (!matchesQuery(name, q)) return
             val key = file.absolutePath
             if (found.containsKey(key)) return
             val uri = try {
@@ -321,8 +352,10 @@ Summarize this document clearly in 3 to 5 bullet points covering the main purpos
             )
             val txt = aiRes.getOrNull()?.trim().orEmpty()
             if (txt.length >= 25) {
+                val outTxt = txt.take(1200)
+                lastSummary = outTxt
                 return@withContext Result.success(
-                    DocSummaryResult(docName, txt.take(1200), clean.length, usedOcr, usedAi = true)
+                    DocSummaryResult(docName, outTxt, clean.length, usedOcr, usedAi = true)
                 )
             }
         }
@@ -335,8 +368,9 @@ Summarize this document clearly in 3 to 5 bullet points covering the main purpos
         } else {
             clean.take(450)
         }
-        val summary = "($words words${if (usedOcr) ", OCR scanned" else ""})\n$preview"
-        Result.success(DocSummaryResult(docName, summary.take(1100), clean.length, usedOcr, usedAi = false))
+        val summary = "($words words${if (usedOcr) ", OCR scanned" else ""})\n$preview".take(1100)
+        lastSummary = summary
+        Result.success(DocSummaryResult(docName, summary, clean.length, usedOcr, usedAi = false))
     }
 
     private fun extractPdfText(context: Context, uri: Uri): String {
