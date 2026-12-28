@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.SkyLocal" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowBackground">#0E1013</item>
+        <item name="android:statusBarColor">#0E1013</item>
+        <item name="android:navigationBarColor">#0E1013</item>
+        <item name="colorPrimary">#4B8DF8</item>
+        <item name="colorPrimaryVariant">#3B7BE6</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#2EA075</item>
+    </style>
+</resources>

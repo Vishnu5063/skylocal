@@ -20,6 +20,13 @@ Open PowerShell and paste this single line — it downloads SkyLocal, starts Oll
 irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.ps1 | iex
 ```
 
+### Samsung Galaxy S24 & Tab S9 FE (Native Android APK — Opensky for Android!)
+Download **`SkyLocal-S24-v1.0.apk`** directly from [GitHub Releases](https://github.com/Vishnu5063/skylocal/releases/tag/v1.0-s24) and install on your S24 or Tab S9 FE:
+1. Open the app and enable the 3 permissions: **Accessibility Screen Control**, **Floating Overlay**, and **Microphone**.
+2. Tap **Start Floating Opensky Bar**.
+3. Works **100% offline** with zero token limits (`open YouTube`, `show numbers` → `tap 4`, `scroll down`, `again`, `tap Search`, `type hello`, `home`, `back`, `screenshot`, `flashlight on`, `timer 5 min`, `stop`/`ruko`).
+4. *(Optional)* Enter your Windows PC's Ollama URL (`http://192.168.x.x:11434`, model `qwen3-vl:2b`) for multi-step autonomous AI tasks on your phone/tablet!
+
 ### 1. Start the App (Manual / Already Downloaded)
 - **macOS / Linux:**
   ```bash

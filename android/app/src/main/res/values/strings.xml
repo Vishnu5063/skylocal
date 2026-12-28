@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">SkyLocal</string>
+    <string name="accessibility_label">SkyLocal Screen Control</string>
+    <string name="accessibility_desc">Lets SkyLocal read on-screen buttons, show numbered badges, and tap, scroll, or type when you ask by voice or text. Pauses automatically on passwords, payments, and password managers.</string>
+</resources>
