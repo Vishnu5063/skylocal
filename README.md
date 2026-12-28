@@ -20,18 +20,19 @@ Open PowerShell and paste this single line — it downloads SkyLocal, starts Oll
 irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.ps1 | iex
 ```
 
-### Samsung Galaxy S24 & Tab S9 FE (v2.0 Standalone APK — No PC Required!)
-Download **`SkyLocal-S24-v2.0.apk`** (11 MB) directly on your S24 or Tab S9 FE:  
-**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v2.0.apk**
-*(Previous v1.0 lite build: `SkyLocal-S24-v1.0.apk`, 5.5 MB.)*
-1. Install the APK and tap **Download Qwen2.5 1.5B (1.04 GB — Best for S24)** or **Qwen2.5 0.5B (468 MB — Fast / Tab S9 FE)** once — embeds `llama.cpp` directly on your phone/tablet with **zero PC, zero cloud, zero token limits**.
-2. Enable the 3 one-time permissions: **Screen Control (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Floating Bar Over Apps**, and **Mic, Contacts & Alerts**.
-3. Tap **Start Floating Bar** to control your phone by voice from inside any app:
-   - **Apps & Screen UI:** `open YouTube`, `show numbers` → `tap 4`, `tap Search`, `scroll down`, `again`, `type hello`, `home`, `back`, `screenshot`
-   - **Calls & Messages (asks confirmation):** `call Mom`, `text Rahul on my way`, `whatsapp hello`
-   - **Time & Travel:** `set alarm 7 am`, `timer 10 min`, `add event Meeting`, `navigate to airport`
-   - **Media, Tools & System:** `play lofi on YouTube`, `play Drake on Spotify`, `pause music`, `take selfie`, `flashlight on`, `battery`, `wifi settings`, clipboard, calculator, notes & persistent memory, free Wikipedia summaries, plus **on-device AI chat & multi-step goals**
-4. *(Optional)* Switch provider to **PC Ollama** (`http://192.168.x.x:11434`, `qwen3-vl:2b`) if you ever want to offload tasks to your Windows PC over Wi-Fi.
+### Samsung Galaxy S24 & Tab S9 FE (v3.0 Standalone APK — Hands-Free, Close Apps & Live Web Research!)
+Download **`SkyLocal-S24-v3.0.apk`** (~11 MB) directly on your S24 or Tab S9 FE:  
+**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v3.0.apk**
+*(Previous releases in `releases/`: `SkyLocal-S24-v2.0.apk`, `SkyLocal-S24-v1.0.apk`.)*
+1. Install the APK and tap **Download Qwen2.5 3B (1.96 GB — Smartest for S24)**, **1.5B (1.04 GB — Balanced / Fast)**, or **0.5B (468 MB — Ultra Fast / Tab S9 FE)** once — embedded `llama.cpp`, **no PC, no cloud, zero token limits**.
+2. Enable the 3 one-time permissions: **Screen Control (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Allow Floating Bar Over Apps**, and **Allow Mic, Contacts & Alerts**.
+3. Tap **Start Floating Bar** — **`Live ●`** turns on **continuous hands-free listening** automatically (pauses while speaking so it won't hear itself; optional `"Hey Sky"` wake-word switch in Settings):
+   - **Open & Close Apps:** `open YouTube`, `close YouTube`, `close this app`, `close all apps`, `switch to WhatsApp`, `youtube band karo` *(uses Accessibility Recents swipe-up / Samsung One UI "Close all" button)*
+   - **Live Web Research (zero API key):** `research best phone under 30000`, `latest news India`, `price of iPhone 17`, `weather in Hyderabad`, `search ...` *(shows a scrollable Answer Card with Copy + Open Source)*
+   - **Screen UI:** `show numbers` → `tap 4`, `tap Search`, `scroll down`, `again`, `type hello`, `back`, `home`, `screenshot`
+   - **Calls, Messages & Tools:** `call Mom`, `text Rahul on my way`, `whatsapp hello` *(asks confirmation)*, `set alarm 7 am`, `timer 10 min`, `add event Meeting`, `navigate to airport`, `play lofi on YouTube`, `play Drake on Spotify`, `take selfie`, `flashlight on/off`, `battery`, `wifi`, clipboard, calculator, notes & persistent memory
+   - **Emergency Stop:** say `stop` / `ruko` or tap **Stop** on the floating bar.
+4. *(Optional)* Switch provider to **PC Ollama** (`http://192.168.x.x:11434`, `qwen3-vl:2b`) if you ever want to offload to your Windows PC over Wi-Fi.
 
 ### 1. Start the App (Manual / Already Downloaded)
 - **macOS / Linux:**

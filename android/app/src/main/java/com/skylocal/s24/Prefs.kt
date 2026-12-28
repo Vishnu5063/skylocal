@@ -34,4 +34,12 @@ class Prefs(context: Context) {
     var speakReplies: Boolean
         get() = sp.getBoolean("speak_replies", true)
         set(value) = sp.edit().putBoolean("speak_replies", value).apply()
+
+    var continuousListening: Boolean
+        get() = sp.getBoolean("continuous_listening", true)
+        set(value) = sp.edit().putBoolean("continuous_listening", value).apply()
+
+    var wakeWordOnly: Boolean
+        get() = sp.getBoolean("wake_word_only", false)
+        set(value) = sp.edit().putBoolean("wake_word_only", value).apply()
 }

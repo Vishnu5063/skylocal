@@ -1,5 +1,7 @@
 package com.skylocal.s24
 
+import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,12 +9,15 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -22,6 +27,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
@@ -31,8 +37,10 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,20 +61,35 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
 
     private var pillView: View? = null
     private var pillParams: WindowManager.LayoutParams? = null
+    private var liveBtn: Button? = null
     private var statusText: TextView? = null
     private var inputRow: LinearLayout? = null
     private var inputBox: EditText? = null
     private var approvalCard: LinearLayout? = null
+    private var answerCard: LinearLayout? = null
     private var badgesView: SomOverlayView? = null
+
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var agentJob: Job? = null
-    private var listening = false
+
+    @Volatile private var listening = false
+    @Volatile private var continuousMode = false
+    @Volatile private var speakingTts = false
+    @Volatile private var lastSpokenText = ""
+    @Volatile private var lastSpokenAtMs = 0L
+
+    private val restartListenRunnable = Runnable {
+        if (continuousMode && isRunning && !speakingTts && !listening) {
+            startListeningOnce()
+        }
+    }
 
     companion object {
         @Volatile var isRunning = false
         private const val CH_ID = "skylocal_overlay_ch"
         private const val NOTIF_ID = 2401
+        private val WAKE_PREFIXES = listOf("hey sky", "hi sky", "ok sky", "okay sky", "hey local", "sky ")
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -81,59 +104,109 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         startForegroundNotif()
         buildSomOverlay()
         buildFloatingPill()
+
+        continuousMode = prefs.continuousListening && hasMicPermission()
+        updateLiveButtonUi()
+        if (continuousMode) {
+            setStatus("Live listening on — say any task")
+            scheduleRestartListen(650L)
+        } else if (!hasMicPermission()) {
+            setStatus("Allow Mic in SkyLocal app for voice")
+        }
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale.US
+            tts?.language = Locale.getDefault()
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    speakingTts = true
+                }
+                override fun onDone(utteranceId: String?) {
+                    speakingTts = false
+                    lastSpokenAtMs = System.currentTimeMillis()
+                    if (continuousMode) scheduleRestartListen(420L)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    speakingTts = false
+                    if (continuousMode) scheduleRestartListen(600L)
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    speakingTts = false
+                    if (continuousMode) scheduleRestartListen(600L)
+                }
+            })
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        continuousMode = false
+        mainHandler.removeCallbacks(restartListenRunnable)
         agentJob?.cancel()
         scope.cancel()
-        try { recognizer?.destroy() } catch (_: Exception) {}
+        destroyRecognizer()
         try { tts?.shutdown() } catch (_: Exception) {}
         pillView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         badgesView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         approvalCard?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        answerCard?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+    }
+
+    private fun hasMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun startForegroundNotif() {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel(CH_ID, "SkyLocal Floating Bar", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CH_ID, "SkyLocal Live Assistant", NotificationManager.IMPORTANCE_LOW))
         }
         val openIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
         val notif: Notification = NotificationCompat.Builder(this, CH_ID)
-            .setContentTitle("SkyLocal is ready")
-            .setContentText("Floating voice & screen bar active on S24")
+            .setContentTitle("SkyLocal v3.0 is active")
+            .setContentText(if (prefs.continuousListening) "Hands-free live voice & screen control" else "Tap Live on the floating bar to speak")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .build()
-        startForeground(NOTIF_ID, notif)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fgsType = if (hasMicPermission()) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
+            try {
+                startForeground(NOTIF_ID, notif, fgsType)
+            } catch (_: Exception) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    private fun overlayType(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    } else {
+        @Suppress("DEPRECATION")
+        WindowManager.LayoutParams.TYPE_PHONE
+    }
+
     private fun buildSomOverlay() {
         val view = SomOverlayView(this)
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            type,
+            overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -159,18 +232,19 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val micBtn = makeChipButton("Mic", "#4B8DF8", "#FFFFFF") { toggleVoice() }
+        val live = makeChipButton("Live", "#4B8DF8", "#FFFFFF") { toggleLiveMode() }
+        liveBtn = live
         val somBtn = makeChipButton("#", "#242B35", "#EAF2FF") { handleCommand("show numbers") }
         val typeBtn = makeChipButton("Type", "#242B35", "#EAF2FF") { toggleInputRow() }
         val stopBtn = makeChipButton("Stop", "#3D1F22", "#FF8A8A") { stopAll() }
 
-        bar.addView(micBtn, lpWrap(marginEnd = 6))
+        bar.addView(live, lpWrap(marginEnd = 6))
         bar.addView(somBtn, lpWrap(marginEnd = 6))
         bar.addView(typeBtn, lpWrap(marginEnd = 6))
         bar.addView(stopBtn, lpWrap())
 
         val status = TextView(this).apply {
-            text = "SkyLocal ready  •  drag to move"
+            text = "SkyLocal v3.0 ready  •  drag to move"
             setTextColor(Color.parseColor("#A5B0BF"))
             textSize = 11f
             setPadding(dp(4), dp(4), dp(4), 0)
@@ -185,7 +259,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
             setPadding(0, dp(6), 0, 0)
         }
         val edit = EditText(this).apply {
-            hint = "Command or goal…"
+            hint = "Command, close app, or research…"
             setHintTextColor(Color.parseColor("#778394"))
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -196,7 +270,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                 cornerRadius = dp(12).toFloat()
             }
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(190), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(200), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(6)
             }
             setOnEditorActionListener { _, _, _ ->
@@ -228,25 +302,18 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         container.addView(status)
         container.addView(row)
 
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
+            overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(90)
+            y = dp(78)
         }
         pillParams = params
 
-        // Smooth drag-to-move anywhere on the S24 screen
         var initX = 0
         var initY = 0
         var touchX = 0f
@@ -272,6 +339,26 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
 
         pillView = container
         wm.addView(container, params)
+    }
+
+    private fun updateLiveButtonUi() {
+        mainHandler.post {
+            val btn = liveBtn ?: return@post
+            val bgHex = when {
+                continuousMode -> "#1E7F58" // Live hands-free active
+                listening -> "#4B8DF8"      // Single-shot listening
+                else -> "#2C3542"           // Paused
+            }
+            btn.text = when {
+                continuousMode -> "Live ●"
+                listening -> "Mic…"
+                else -> "Live"
+            }
+            btn.background = GradientDrawable().apply {
+                setColor(Color.parseColor(bgHex))
+                cornerRadius = dp(999).toFloat()
+            }
+        }
     }
 
     private fun setFocusable(focusable: Boolean) {
@@ -322,73 +409,222 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun setStatus(msg: String, speakIt: Boolean = false) {
-        mainHandler.post { statusText?.text = msg }
-        if (speakIt && prefs.speakReplies) {
-            tts?.speak(msg.take(160), TextToSpeech.QUEUE_FLUSH, null, "sky_tts")
+        mainHandler.post { statusText?.text = msg.take(120) }
+        if (speakIt && prefs.speakReplies && msg.isNotBlank()) {
+            speakReply(msg.take(220))
+        }
+    }
+
+    private fun speakReply(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        mainHandler.post {
+            mainHandler.removeCallbacks(restartListenRunnable)
+            if (listening) {
+                try { recognizer?.cancel() } catch (_: Exception) {}
+                listening = false
+                updateLiveButtonUi()
+            }
+            lastSpokenText = clean.lowercase(Locale.US)
+            lastSpokenAtMs = System.currentTimeMillis()
+            speakingTts = true
+            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "sky_${System.currentTimeMillis()}")
+            // Safety watchdog in case a TTS engine forgets onDone
+            mainHandler.postDelayed({
+                if (speakingTts && System.currentTimeMillis() - lastSpokenAtMs > 8000L) {
+                    speakingTts = false
+                    if (continuousMode) scheduleRestartListen(450L)
+                }
+            }, 8500L)
         }
     }
 
     private fun stopAll() {
         agentJob?.cancel()
         agentJob = null
-        try { recognizer?.stopListening() } catch (_: Exception) {}
+        continuousMode = false
+        mainHandler.removeCallbacks(restartListenRunnable)
+        try { recognizer?.cancel() } catch (_: Exception) {}
         try { tts?.stop() } catch (_: Exception) {}
+        speakingTts = false
         listening = false
         badgesView?.clear()
         dismissApproval()
-        setStatus("Stopped.")
+        dismissAnswer()
+        updateLiveButtonUi()
+        setStatus("Stopped — tap Live to resume")
     }
 
-    private fun toggleVoice() {
-        if (listening) {
-            try { recognizer?.stopListening() } catch (_: Exception) {}
-            listening = false
-            setStatus("Mic paused")
+    private fun toggleLiveMode() {
+        if (!hasMicPermission()) {
+            setStatus("Allow Mic permission in SkyLocal app first")
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             setStatus("Speech recognizer unavailable — use Type")
             return
         }
-        try { tts?.stop() } catch (_: Exception) {}
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+        if (continuousMode || listening) {
+            continuousMode = false
+            mainHandler.removeCallbacks(restartListenRunnable)
+            try { recognizer?.cancel() } catch (_: Exception) {}
+            listening = false
+            updateLiveButtonUi()
+            setStatus("Live paused — tap Live to listen")
+        } else {
+            continuousMode = true
+            prefs.continuousListening = true
+            try { tts?.stop() } catch (_: Exception) {}
+            speakingTts = false
+            updateLiveButtonUi()
+            setStatus("Live listening on…")
+            startListeningOnce()
+        }
+    }
+
+    private fun scheduleRestartListen(delayMs: Long) {
+        mainHandler.removeCallbacks(restartListenRunnable)
+        if (continuousMode && isRunning) {
+            mainHandler.postDelayed(restartListenRunnable, delayMs)
+        }
+    }
+
+    private fun destroyRecognizer() {
+        try { recognizer?.destroy() } catch (_: Exception) {}
+        recognizer = null
+        listening = false
+    }
+
+    private fun ensureRecognizer(): SpeechRecognizer? {
+        if (recognizer != null) return recognizer
+        return try {
+            SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { setStatus("Listening…") }
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        listening = true
+                        updateLiveButtonUi()
+                        if (!speakingTts && statusText?.text?.startsWith("Heard:") != true) {
+                            mainHandler.post { statusText?.text = if (prefs.wakeWordOnly) "Live (say 'Hey Sky …')" else "Listening…" }
+                        }
+                    }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { listening = false }
+                    override fun onEndOfSpeech() {
+                        listening = false
+                    }
                     override fun onError(error: Int) {
                         listening = false
-                        setStatus("Tap Mic and try again")
+                        updateLiveButtonUi()
+                        when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                continuousMode = false
+                                updateLiveButtonUi()
+                                setStatus("Mic permission needed in SkyLocal app")
+                            }
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                                scheduleRestartListen(360L)
+                            }
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                                try { recognizer?.cancel() } catch (_: Exception) {}
+                                scheduleRestartListen(750L)
+                            }
+                            SpeechRecognizer.ERROR_AUDIO,
+                            SpeechRecognizer.ERROR_CLIENT,
+                            SpeechRecognizer.ERROR_SERVER -> {
+                                destroyRecognizer()
+                                scheduleRestartListen(950L)
+                            }
+                            else -> {
+                                scheduleRestartListen(1400L)
+                            }
+                        }
                     }
                     override fun onResults(results: Bundle?) {
                         listening = false
-                        val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!heard.isNullOrBlank()) {
-                            setStatus("Heard: $heard")
-                            handleCommand(heard)
+                        val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        if (heard.isNotEmpty() && !isSelfEcho(heard)) {
+                            val filtered = applyWakeWord(heard)
+                            if (filtered != null) {
+                                mainHandler.post { statusText?.text = "Heard: $filtered" }
+                                handleCommand(filtered)
+                            }
+                        }
+                        if (continuousMode && !speakingTts) {
+                            scheduleRestartListen(420L)
+                        } else {
+                            updateLiveButtonUi()
                         }
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
-                        val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!part.isNullOrBlank()) setStatus("…$part")
+                        val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        if (part.isNotEmpty() && !isSelfEcho(part)) {
+                            mainHandler.post { statusText?.text = "…${part.take(55)}" }
+                        }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
+            }.also { recognizer = it }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isSelfEcho(heard: String): Boolean {
+        if (speakingTts) return true
+        if (lastSpokenText.isBlank()) return false
+        if (System.currentTimeMillis() - lastSpokenAtMs > 3800L) return false
+        val h = heard.lowercase(Locale.US).trim()
+        return h.length >= 6 && (lastSpokenText.contains(h) || h.contains(lastSpokenText.take(24)))
+    }
+
+    private fun applyWakeWord(heard: String): String? {
+        if (!prefs.wakeWordOnly) return heard
+        val low = heard.lowercase(Locale.US).trim()
+        for (p in WAKE_PREFIXES) {
+            if (low.startsWith(p)) {
+                val cmd = heard.substring(p.length).trim(' ', ',', '.', '!')
+                return cmd.ifBlank { null }
             }
         }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+        return if (low in setOf("stop", "ruko", "cancel")) heard else null
+    }
+
+    private fun startListeningOnce() {
+        mainHandler.post {
+            if (!isRunning || speakingTts || !hasMicPermission()) return@post
+            val rec = ensureRecognizer() ?: run {
+                setStatus("Speech recognizer unavailable")
+                return@post
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+            }
+            try {
+                listening = true
+                updateLiveButtonUi()
+                rec.startListening(intent)
+            } catch (_: Exception) {
+                listening = false
+                destroyRecognizer()
+                scheduleRestartListen(900L)
+            }
         }
-        listening = true
-        recognizer?.startListening(intent)
     }
 
     private fun handleCommand(cmd: String) {
+        val low = cmd.lowercase(Locale.US).trim(' ', '.', '!', '?')
+        if (low in setOf("stop", "cancel", "ruko", "halt", "stop listening", "pause mic")) {
+            stopAll()
+            return
+        }
+
         val out = engine.executeLocal(cmd)
         if (out.clearMarks) badgesView?.clear()
         out.showNumbers?.let { badgesView?.showNodes(it) }
@@ -402,26 +638,147 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
-        if (out.runGoal != null) {
-            runAutonomousGoal(out.runGoal, out.wikiQuery)
+        if (out.closeAllApps || out.closeAppLabel != null) {
+            runCloseAppTask(out.closeAppLabel, out.closeAppPkg, out.closeAllApps)
             return
         }
 
+        if (out.weatherQuery != null) {
+            runWeatherTask(out.weatherQuery)
+            return
+        }
+
+        if (out.researchQuery != null) {
+            runWebResearchTask(out.researchQuery, out.deepResearch)
+            return
+        }
+
+        if (out.runGoal != null) {
+            runAutonomousGoal(out.runGoal)
+            return
+        }
+
+        LocalBrainClient.recordTurn(cmd, out.message)
         setStatus(out.message, speakIt = true)
     }
 
-    private fun runAutonomousGoal(goal: String, wikiQuery: String? = null) {
+    private fun runCloseAppTask(label: String?, pkg: String?, closeAll: Boolean) {
+        val svc = SkyAccessibilityService.instance
+        if (svc == null) {
+            setStatus("Enable Screen Control (Accessibility) to close apps.", true)
+            return
+        }
         agentJob?.cancel()
         agentJob = scope.launch {
-            // Try free concise Wikipedia summary first for factual "who is / define" lookups
-            if (wikiQuery != null && !OnDeviceBrain.hasModel(this@FloatingOverlayService)) {
-                val ans = withContext(Dispatchers.IO) { PhoneTools.fetchQuickAnswer(wikiQuery) }
-                if (ans != null) {
-                    setStatus(ans, true)
-                    return@launch
+            val prevPkg = svc.currentPackage
+            val dm = resources.displayMetrics
+            val w = dm.widthPixels.toFloat()
+            val h = dm.heightPixels.toFloat()
+
+            if (closeAll) {
+                setStatus("Closing all recent apps…")
+                svc.globalRecents()
+                delay(560)
+                var clicked = svc.tapCloseAllInRecents()
+                if (!clicked) {
+                    delay(320)
+                    clicked = svc.tapCloseAllInRecents()
+                }
+                if (clicked) {
+                    setStatus("Closed all recent apps.", true)
+                    LocalBrainClient.recordTurn("close all apps", "Closed all apps")
+                } else {
+                    setStatus("Opened Recents — tap Close all.", true)
+                }
+                return@launch
+            }
+
+            val cleanLabel = label.orEmpty()
+            val isCurrent = cleanLabel == "__current__"
+            val wasForeground = pkg != null && prevPkg.equals(pkg, ignoreCase = true)
+
+            setStatus(if (isCurrent) "Closing current app…" else "Closing $cleanLabel…")
+            svc.globalRecents()
+            delay(560)
+
+            var closed = false
+            if (isCurrent) {
+                svc.flingUpAt(w * 0.5f, h * 0.56f)
+                delay(320)
+                closed = true
+            } else {
+                for (attempt in 0..4) {
+                    val card = svc.findRecentsCardBounds(cleanLabel)
+                    if (card != null) {
+                        val cx = card.centerX().toFloat().coerceIn(w * 0.15f, w * 0.85f)
+                        val sy = maxOf(card.centerY().toFloat(), h * 0.54f)
+                        svc.flingUpAt(cx, sy)
+                        delay(340)
+                        closed = true
+                        break
+                    }
+                    // On some One UI builds, the foreground app sits centered without a visible text label
+                    if (attempt == 0 && wasForeground) {
+                        svc.flingUpAt(w * 0.5f, h * 0.56f)
+                        delay(340)
+                        closed = true
+                        break
+                    }
+                    svc.swipeRecents(toPrevious = true)
+                    delay(340)
                 }
             }
 
+            if (pkg != null) {
+                try {
+                    val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    am.killBackgroundProcesses(pkg)
+                } catch (_: Exception) {}
+            }
+
+            delay(180)
+            svc.globalHome()
+            val display = if (isCurrent) "current app" else cleanLabel
+            val msg = if (closed) "Closed $display." else "$display wasn't open in Recents — went Home."
+            LocalBrainClient.recordTurn("close $display", msg)
+            setStatus(msg, speakIt = true)
+        }
+    }
+
+    private fun runWeatherTask(location: String) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            setStatus("Checking weather for $location…")
+            val w = withContext(Dispatchers.IO) { WebResearch.fetchWeather(location) }
+            val msg = w ?: "Couldn't fetch weather right now. Check internet."
+            LocalBrainClient.recordTurn("weather $location", msg)
+            setStatus(msg, speakIt = true)
+        }
+    }
+
+    private fun runWebResearchTask(query: String, deepRead: Boolean) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            setStatus(if (deepRead) "Deep-researching '$query'…" else "Searching web for '$query'…")
+            val result = withContext(Dispatchers.IO) {
+                WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, query, deepRead)
+            }
+            LocalBrainClient.recordTurn(query, result.summary.take(140))
+            val tag = if (result.usedAi) "Web + Local AI" else "Live Web Snippets"
+            showAnswerCard(
+                title = "${result.query.take(42)}  •  $tag",
+                body = result.summary,
+                sourceUrl = result.sources.firstOrNull()?.url
+                    ?: "https://www.google.com/search?q=" + Uri.encode(query)
+            )
+            setStatus("Done: ${result.sources.size} source(s) found", speakIt = false)
+            speakReply(result.summary.take(200))
+        }
+    }
+
+    private fun runAutonomousGoal(goal: String) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
             val svc = SkyAccessibilityService.instance
             val recent = mutableListOf<String>()
             val memories = engine.memory.getMemories()
@@ -437,7 +794,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                         (if (n.editable) " (input)" else "") +
                         (if (n.isPassword) " (PASSWORD)" else "")
                 }
-                val modeTag = if (prefs.provider == "on_device") "on-device" else "local server"
+                val modeTag = if (prefs.provider == "on_device") "on-device" else "server"
                 setStatus("Step $step/8: thinking ($modeTag)…")
                 val res = withContext(Dispatchers.IO) {
                     LocalBrainClient.planNextStep(
@@ -453,19 +810,49 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                     )
                 }
                 val dec = res.getOrElse { err ->
-                    // Fallback to free Wikipedia summary if brain not yet downloaded
-                    if (wikiQuery != null) {
-                        val ans = withContext(Dispatchers.IO) { PhoneTools.fetchQuickAnswer(wikiQuery) }
-                        if (ans != null) { setStatus(ans, true); return@launch }
+                    // Even without a downloaded GGUF, try live web research so questions still get answered!
+                    val web = withContext(Dispatchers.IO) {
+                        WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, goal, deepRead = false)
                     }
-                    setStatus(err.message ?: "Download On-Device Brain in SkyLocal app!", true)
+                    if (web.sources.isNotEmpty()) {
+                        showAnswerCard("Live Web • ${goal.take(40)}", web.summary, web.sources.first().url)
+                        speakReply(web.summary.take(190))
+                    } else {
+                        setStatus(err.message ?: "Download Qwen2.5 3B or 1.5B in SkyLocal app!", true)
+                    }
                     return@launch
                 }
 
                 when (dec.actionType) {
                     "reply" -> {
                         val text = dec.args.optString("text", dec.speak.ifBlank { dec.thought })
-                        setStatus(text.take(220), true)
+                        LocalBrainClient.recordTurn(goal, text)
+                        if (text.length > 90) {
+                            showAnswerCard("SkyLocal", text, null)
+                            speakReply(text.take(200))
+                        } else {
+                            setStatus(text, true)
+                        }
+                        return@launch
+                    }
+                    "research" -> {
+                        val q = dec.args.optString("query", goal)
+                        runWebResearchTask(q, deepRead = true)
+                        return@launch
+                    }
+                    "weather" -> {
+                        val loc = dec.args.optString("location", "India")
+                        runWeatherTask(loc)
+                        return@launch
+                    }
+                    "close_app" -> {
+                        val app = dec.args.optString("app", "").trim()
+                        if (app.equals("all", ignoreCase = true)) {
+                            runCloseAppTask(null, null, closeAll = true)
+                        } else {
+                            val resolved = engine.resolveInstalledApp(app)
+                            runCloseAppTask(resolved?.first ?: app, resolved?.second, closeAll = false)
+                        }
                         return@launch
                     }
                     "tap_node" -> {
@@ -518,6 +905,21 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                     "recents" -> { svc?.globalRecents(); recent.add("recents") }
                     "notifications" -> { svc?.globalNotifications(); recent.add("notifications") }
                     "battery" -> { setStatus(PhoneTools.batterySummary(this@FloatingOverlayService), true); return@launch }
+                    "flashlight" -> {
+                        val on = dec.args.optBoolean("on", true)
+                        setStatus(engine.executeLocal(if (on) "flashlight on" else "flashlight off").message, true)
+                        return@launch
+                    }
+                    "camera" -> {
+                        setStatus(PhoneTools.openCamera(this@FloatingOverlayService, false), true)
+                        return@launch
+                    }
+                    "alarm" -> {
+                        val hr = dec.args.optInt("hour", 7).coerceIn(0, 23)
+                        val min = dec.args.optInt("minute", 0).coerceIn(0, 59)
+                        setStatus(PhoneTools.setAlarm(this@FloatingOverlayService, hr, min), true)
+                        return@launch
+                    }
                     "note" -> {
                         val txt = dec.args.optString("text", goal)
                         engine.memory.addNote(txt)
@@ -532,7 +934,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                     }
                     "search" -> {
                         val q = dec.args.optString("query", goal)
-                        engine.executeLocal("search $q")
+                        runWebResearchTask(q, deepRead = false)
                         return@launch
                     }
                     "navigate" -> {
@@ -543,6 +945,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                 }
 
                 if (dec.status == "done" || dec.actionType == "none") {
+                    LocalBrainClient.recordTurn(goal, dec.speak.ifBlank { "Done!" })
                     setStatus(dec.speak.ifBlank { "Done!" }, true)
                     badgesView?.clear()
                     return@launch
@@ -553,7 +956,83 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                 }
                 delay(650)
             }
-            setStatus("Finished 8 steps — tap Mic to continue.", true)
+            setStatus("Finished 8 steps — say next command.", true)
+        }
+    }
+
+    private fun dismissAnswer() {
+        answerCard?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        answerCard = null
+    }
+
+    private fun showAnswerCard(title: String, body: String, sourceUrl: String?) {
+        mainHandler.post {
+            dismissAnswer()
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#F5141922"))
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1), Color.parseColor("#4B8DF8"))
+                }
+            }
+            card.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.parseColor("#8DBBFF"))
+                textSize = 12f
+                paint.isFakeBoldText = true
+                setPadding(0, 0, 0, dp(6))
+            })
+            val sv = ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(310),
+                    WindowManager.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    height = WindowManager.LayoutParams.WRAP_CONTENT
+                }
+            }
+            val tv = TextView(this).apply {
+                text = body.take(900)
+                setTextColor(Color.parseColor("#F0F4F8"))
+                textSize = 13f
+                setLineSpacing(dp(2).toFloat(), 1f)
+            }
+            sv.addView(tv)
+            card.addView(sv, LinearLayout.LayoutParams(dp(310), minOf(dp(210), dp(180))))
+
+            val btns = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            btns.addView(makeChipButton("Copy", "#242B35", "#EAF2FF") {
+                PhoneTools.copyClipboard(this, body)
+                setStatus("Copied answer.")
+            }, lpWrap(marginEnd = 6))
+            if (!sourceUrl.isNullOrBlank()) {
+                btns.addView(makeChipButton("Open Source", "#4B8DF8", "#FFFFFF") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sourceUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {}
+                }, lpWrap(marginEnd = 6))
+            }
+            btns.addView(makeChipButton("Close", "#3D1F22", "#FF8A8A") {
+                dismissAnswer()
+            }, lpWrap())
+            card.addView(btns)
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = dp(90)
+            }
+            answerCard = card
+            wm.addView(card, params)
         }
     }
 
@@ -596,16 +1075,10 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         }, lpWrap())
         card.addView(btns)
 
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
+            overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {

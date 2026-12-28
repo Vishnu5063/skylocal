@@ -17,6 +17,7 @@ data class OnDeviceModelSpec(
     val label: String,
     val filename: String,
     val sizeLabel: String,
+    val minBytes: Long,
     val url: String
 )
 
@@ -24,10 +25,19 @@ object OnDeviceBrain {
 
     val CATALOG = listOf(
         OnDeviceModelSpec(
+            id = "qwen2.5-3b",
+            label = "Qwen2.5 3B (Smartest — S24 8 GB RAM)",
+            filename = "qwen2.5-3b-instruct-q4_k_m.gguf",
+            sizeLabel = "1.96 GB",
+            minBytes = 1_500_000_000L,
+            url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+        ),
+        OnDeviceModelSpec(
             id = "qwen2.5-1.5b",
-            label = "Qwen2.5 1.5B (Best for S24)",
+            label = "Qwen2.5 1.5B (Balanced / Faster)",
             filename = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
             sizeLabel = "1.04 GB",
+            minBytes = 800_000_000L,
             url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
         ),
         OnDeviceModelSpec(
@@ -35,6 +45,7 @@ object OnDeviceBrain {
             label = "Qwen2.5 0.5B (Ultra Fast / Tab S9 FE)",
             filename = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
             sizeLabel = "468 MB",
+            minBytes = 300_000_000L,
             url = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
         )
     )
@@ -74,13 +85,13 @@ object OnDeviceBrain {
         spec: OnDeviceModelSpec,
         onProgress: (percent: Int, downloadedMb: Long, totalMb: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
+        val tmp = File(modelsDir(context), "${spec.filename}.part")
         try {
             val dest = File(modelsDir(context), spec.filename)
-            if (dest.exists() && dest.length() > 200_000_000L) {
+            if (dest.exists() && dest.length() >= spec.minBytes) {
                 Prefs(context).localModelPath = dest.absolutePath
                 return@withContext Result.success(dest)
             }
-            val tmp = File(modelsDir(context), "${spec.filename}.part")
 
             var conn = (URL(spec.url).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
@@ -88,7 +99,6 @@ object OnDeviceBrain {
                 readTimeout = 30000
             }
             conn.connect()
-            // Follow manual cross-protocol redirects if HuggingFace redirects to CDN
             var redirects = 0
             while (conn.responseCode in listOf(301, 302, 303, 307, 308) && redirects < 6) {
                 val loc = conn.getHeaderField("Location") ?: break
@@ -104,6 +114,7 @@ object OnDeviceBrain {
             if (conn.responseCode !in 200..299) {
                 val code = conn.responseCode
                 conn.disconnect()
+                if (tmp.exists()) tmp.delete()
                 return@withContext Result.failure(IllegalStateException("Download HTTP $code"))
             }
 
@@ -135,17 +146,18 @@ object OnDeviceBrain {
             Prefs(context).localModelPath = dest.absolutePath
             Result.success(dest)
         } catch (e: Exception) {
+            if (tmp.exists()) tmp.delete()
             Result.failure(e)
         }
     }
 
-    suspend fun ensureLoaded(context: Context): Result<Any> = mutex.withLock {
+    private suspend fun ensureLoadedLocked(context: Context): Result<Any> {
         val file = activeModelFile(context)
-            ?: return@withLock Result.failure(IllegalStateException("No on-device model downloaded yet. Tap Download Brain in SkyLocal."))
+            ?: return Result.failure(IllegalStateException("No on-device model downloaded yet. Tap Download Qwen2.5 3B or 1.5B in SkyLocal."))
         if (loadedHandle != null && loadedPath == file.absolutePath) {
-            return@withLock Result.success(loadedHandle!!)
+            return Result.success(loadedHandle!!)
         }
-        return@withLock try {
+        return try {
             releaseInternal()
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
             val model = Llama.loadModel(
@@ -164,10 +176,10 @@ object OnDeviceBrain {
         context: Context,
         prompt: String,
         systemPrompt: String,
-        maxTokens: Int = 220
-    ): Result<String> {
-        val loaded = ensureLoaded(context).getOrElse { return Result.failure(it) }
-        return try {
+        maxTokens: Int = 240
+    ): Result<String> = mutex.withLock {
+        val loaded = ensureLoadedLocked(context).getOrElse { return@withLock Result.failure(it) }
+        return@withLock try {
             @Suppress("UNCHECKED_CAST")
             val result = Llama.complete(
                 loaded as dev.ffmpegkit.llama.LlamaModel,

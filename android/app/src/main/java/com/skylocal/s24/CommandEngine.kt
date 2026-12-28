@@ -20,7 +20,13 @@ data class CommandOutcome(
     val approvalAction: (() -> String)? = null,
     val approvalReason: String = "",
     val runGoal: String? = null,
-    val wikiQuery: String? = null
+    val wikiQuery: String? = null,
+    val closeAppLabel: String? = null,
+    val closeAppPkg: String? = null,
+    val closeAllApps: Boolean = false,
+    val researchQuery: String? = null,
+    val deepResearch: Boolean = false,
+    val weatherQuery: String? = null
 )
 
 class CommandEngine(private val context: Context, private val prefs: Prefs) {
@@ -35,7 +41,7 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
 
         if (low.isEmpty()) return CommandOutcome("Say or type anything.")
 
-        if (low in setOf("stop", "cancel", "ruko", "band karo", "halt")) {
+        if (low in setOf("stop", "cancel", "ruko", "band karo", "halt", "stop listening", "pause mic")) {
             return CommandOutcome("Stopped.", clearMarks = true)
         }
         if (low in setOf("clear", "clear marks", "hide numbers", "hide marks")) {
@@ -84,6 +90,52 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
         // Battery
         if (low in setOf("battery", "battery level", "battery status", "charge")) {
             return CommandOutcome(PhoneTools.batterySummary(context))
+        }
+
+        // Live Weather (zero-API-key via wttr.in)
+        Regex("^(?:what(?:'s| is) the )?weather(?:\\s+(?:in|at|for))?(?:\\s+(.+))?$", RegexOption.IGNORE_CASE).find(low)?.let { m ->
+            val loc = m.groupValues[1].replace(Regex("\\b(today|now|outside|right now)\\b"), "").trim()
+            return CommandOutcome("Checking weather…", weatherQuery = loc.ifBlank { "India" })
+        }
+        Regex("^(?:what(?:'s| is) the )?temperature(?:\\s+(?:in|at|for))?(?:\\s+(.+))?$", RegexOption.IGNORE_CASE).find(low)?.let { m ->
+            val loc = m.groupValues[1].trim()
+            return CommandOutcome("Checking temperature…", weatherQuery = loc.ifBlank { "India" })
+        }
+
+        // Close ALL recent apps
+        if (low in setOf("close all", "close all apps", "clear all apps", "clear recents", "clear recent apps", "kill all apps", "sab band karo")) {
+            return CommandOutcome("Closing all apps…", closeAllApps = true)
+        }
+
+        // Close current foreground app
+        if (low in setOf("close this app", "close current app", "close app", "exit app", "exit this app", "close it", "quit this app", "band kar do")) {
+            val curPkg = svc?.currentPackage.orEmpty()
+            return CommandOutcome("Closing current app…", closeAppLabel = "__current__", closeAppPkg = curPkg.ifBlank { null })
+        }
+
+        // Close ANY named app (English + Hinglish word orders!)
+        val closeTarget = Regex("^(?:close|exit|quit|kill|stop|shut down|shutdown|turn off|band karo)\\s+(?:the\\s+)?(.+?)(?:\\s+app)?$", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()
+            ?: Regex("^(.+?)\\s+(?:close|exit|quit|kill|band karo|band kar do)$", RegexOption.IGNORE_CASE)
+                .find(text)?.groupValues?.get(1)?.trim()
+        if (!closeTarget.isNullOrBlank()) {
+            val cl = closeTarget.lowercase(Locale.US)
+            val reservedNonApp = setOf("all", "it", "this", "music", "song", "video", "audio", "flashlight", "torch", "wifi", "wi-fi", "bluetooth", "listening", "mic", "recording", "alarm", "timer")
+            if (cl == "flashlight" || cl == "torch") return setTorch(false)
+            if (cl == "music" || cl == "song" || cl == "audio" || cl == "video") {
+                return CommandOutcome(PhoneTools.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            }
+            if (cl !in reservedNonApp && !cl.startsWith("wifi") && !cl.startsWith("bluetooth")) {
+                val resolved = resolveInstalledApp(closeTarget)
+                val label = resolved?.first ?: closeTarget
+                val pkg = resolved?.second
+                return CommandOutcome("Closing $label…", closeAppLabel = label, closeAppPkg = pkg)
+            }
+        }
+
+        // Minimize / go home
+        if (low in setOf("minimize", "minimise", "minimize app", "hide app")) {
+            return CommandOutcome(if (svc?.globalHome() == true) "Minimized." else "Enable Accessibility first.")
         }
 
         // Phone Calls (asks confirmation before opening dialer for safety!)
@@ -249,26 +301,45 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
             return CommandOutcome(if (svc.typeText(toType)) "Typed ${toType.length} chars." else "Tap a text box first.")
         }
 
-        // Open ANY installed app
-        Regex("^(?:open|launch|start)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
-            return openAppByName(m.groupValues[1].trim())
+        // Open or switch to ANY installed app (supports English + Hinglish word orders)
+        val openTarget = Regex("^(?:open|launch|start|switch to|go to|kholo)\\s+(?:the\\s+)?(.+?)(?:\\s+app)?$", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()
+            ?: Regex("^(.+?)\\s+(?:kholo|open karo)$", RegexOption.IGNORE_CASE)
+                .find(text)?.groupValues?.get(1)?.trim()
+        if (!openTarget.isNullOrBlank()) {
+            // Let "open google for <query>" fall through to search!
+            if (!openTarget.lowercase(Locale.US).startsWith("google for ")) {
+                return openAppByName(openTarget)
+            }
         }
 
-        // Web search
-        Regex("^(?:search|search for|google|look up)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+        // Explicit deep web research & live fact queries (answered directly on screen with citations!)
+        Regex("^(?:research|deep research|investigate|find out about|find out|search online for|search online|search the web for|search the web|look up|compare)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val q = m.groupValues[1].trim()
+                val deep = low.startsWith("research") || low.startsWith("deep research") || low.startsWith("investigate") || low.startsWith("compare")
+                return CommandOutcome("Researching '$q'…", researchQuery = q, deepResearch = deep)
+            }
+
+        Regex("^(?:(?:what(?:'s| is| are)(?: the)?|tell me(?: the)?|give me(?: the)?|check(?: the)?)\\s+)?(?:latest news(?: on| about)?|news(?: on| about)?|current price of|price of|who won|what happened(?: with| to| in)?|who is|who was|when is|where is|tell me about|define|best .+? (?:in|under|for))\\b", RegexOption.IGNORE_CASE)
+            .find(text)?.let {
+                return CommandOutcome("Researching live web…", researchQuery = text, deepResearch = false)
+            }
+
+        // Direct Google browser tab shortcut when explicitly requested
+        Regex("^(?:google|open google for|search on browser|search|search for)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
             val q = m.groupValues[1].trim()
+            // If user says "search ..." without "google", do live web research so they get an instant spoken answer!
+            if (low.startsWith("search") && !low.startsWith("search on browser")) {
+                return CommandOutcome("Researching '$q'…", researchQuery = q, deepResearch = false)
+            }
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            return CommandOutcome("Searching '$q'")
+            return CommandOutcome("Opening Google for '$q'")
         }
 
-        // Free Wikipedia quick knowledge lookup when online (unless on-device brain is ready to handle complex multi-step requests)
-        Regex("^(?:who is|who was|tell me about|define)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
-            return CommandOutcome("Looking up '${m.groupValues[1].trim()}'…", wikiQuery = m.groupValues[1].trim(), runGoal = text)
-        }
-
-        // Hand everything else to the standalone on-device llama.cpp AI brain (NO PC needed!)
-        return CommandOutcome("Thinking on-device…", runGoal = text)
+        // Hand everything else to the standalone on-device llama.cpp AI brain (can also trigger close_app / research!)
+        return CommandOutcome("Thinking…", runGoal = text)
     }
 
     private fun gatedClick(svc: SkyAccessibilityService, node: UiNode): CommandOutcome {
@@ -289,21 +360,46 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
         return CommandOutcome(if (ok) "Tapped '${node.label}'" else "Could not tap '${node.label}'", highlightNode = node, clearMarks = true)
     }
 
-    fun openAppByName(name: String): CommandOutcome {
+    private fun normalizeAlias(name: String): String {
         val low = name.lowercase(Locale.US).trim()
+        return when (low) {
+            "yt", "you tube" -> "youtube"
+            "wa", "whats app" -> "whatsapp"
+            "ig", "insta" -> "instagram"
+            "fb" -> "facebook"
+            "tg" -> "telegram"
+            "gmaps", "google maps" -> "maps"
+            "playstore" -> "play store"
+            else -> low
+        }
+    }
+
+    fun resolveInstalledApp(name: String): Pair<String, String>? {
+        val low = normalizeAlias(name)
+        if (low == "settings") return "Settings" to "com.android.settings"
+        val pm = context.packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        val exact = apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US) == low }
+        val starts = exact ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US).startsWith(low) }
+        val fuzzy = starts ?: apps.firstOrNull {
+            it.loadLabel(pm).toString().lowercase(Locale.US).contains(low) ||
+                it.activityInfo.packageName.lowercase(Locale.US).contains(low.replace(" ", ""))
+        }
+        return fuzzy?.let { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+    }
+
+    fun openAppByName(name: String): CommandOutcome {
+        val low = normalizeAlias(name)
         if (low == "settings") {
             context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return CommandOutcome("Opened Settings")
         }
-        val pm = context.packageManager
-        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-        val exact = apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US) == low }
-        val fuzzy = exact ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US).contains(low) }
-        if (fuzzy != null) {
-            val intent = pm.getLaunchIntentForPackage(fuzzy.activityInfo.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val resolved = resolveInstalledApp(name)
+        if (resolved != null) {
+            val intent = context.packageManager.getLaunchIntentForPackage(resolved.second)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (intent != null) {
                 context.startActivity(intent)
-                return CommandOutcome("Opened ${fuzzy.loadLabel(pm)}")
+                return CommandOutcome("Opened ${resolved.first}")
             }
         }
         if (low.contains(".")) {

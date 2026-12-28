@@ -209,4 +209,111 @@ class SkyAccessibilityService : AccessibilityService() {
             performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
         } else false
     }
+
+    /** Fast upward fling gesture used to dismiss an app card from Samsung One UI / Android Recents. */
+    fun flingUpAt(x: Float, startY: Float): Boolean {
+        val dm = resources.displayMetrics
+        val h = dm.heightPixels.toFloat()
+        val endY = h * 0.05f
+        val path = Path().apply {
+            moveTo(x, startY.coerceIn(h * 0.35f, h * 0.78f))
+            lineTo(x, endY)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 155)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    /** Swipe Recents carousel horizontally to locate a background app card. */
+    fun swipeRecents(toPrevious: Boolean): Boolean {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val (x1, x2) = if (toPrevious) (w * 0.22f to w * 0.82f) else (w * 0.82f to w * 0.22f)
+        val path = Path().apply {
+            moveTo(x1, h * 0.48f)
+            lineTo(x2, h * 0.48f)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 210)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    /** Find and tap Samsung One UI's "Close all" / "Clear all" button inside Recents. */
+    fun tapCloseAllInRecents(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val targets = listOf("close all", "clear all", "close all apps")
+        fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val txt = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            if (targets.any { txt == it || desc == it || txt.contains(it) || desc.contains(it) }) {
+                return node
+            }
+            for (i in 0 until node.childCount) {
+                find(node.getChild(i))?.let { return it }
+            }
+            return null
+        }
+        val hit = find(root) ?: return false
+        if (hit.isClickable && hit.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        var p = hit.parent
+        var d = 0
+        while (p != null && d < 3) {
+            if (p.isClickable && p.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            p = p.parent
+            d++
+        }
+        val r = Rect()
+        hit.getBoundsInScreen(r)
+        return !r.isEmpty && tapPoint(r.centerX().toFloat(), r.centerY().toFloat())
+    }
+
+    /** Locate a Recents task card matching an app label (e.g. "YouTube") and return its screen bounds. */
+    fun findRecentsCardBounds(appLabel: String): Rect? {
+        val root = rootInActiveWindow ?: return null
+        val target = appLabel.lowercase().trim()
+        if (target.isEmpty()) return null
+        val dm = resources.displayMetrics
+        val minTop = dm.heightPixels * 0.08f
+        val maxBottom = dm.heightPixels * 0.88f
+
+        var best: Rect? = null
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            val txt = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val matched = (txt.isNotEmpty() && txt.contains(target)) || (desc.isNotEmpty() && desc.contains(target))
+            if (matched) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (!r.isEmpty && r.centerY() > minTop && r.centerY() < maxBottom && r.width() > 30) {
+                    // Skip tiny status/search bar items; prefer card-sized or mid-screen label hits
+                    if (best == null || (r.width() * r.height()) > (best!!.width() * best!!.height())) {
+                        best = Rect(r)
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))
+            }
+        }
+        walk(root)
+        return best
+    }
+
+    fun isOnRecentsScreen(): Boolean {
+        val pkg = currentPackage.lowercase()
+        if (pkg.contains("launcher") || pkg.contains("systemui") || pkg.contains("recents")) {
+            val root = rootInActiveWindow ?: return false
+            fun hasCloseAll(n: AccessibilityNodeInfo?): Boolean {
+                if (n == null) return false
+                val t = n.text?.toString()?.lowercase().orEmpty()
+                val d = n.contentDescription?.toString()?.lowercase().orEmpty()
+                if (t.contains("close all") || t.contains("clear all") || d.contains("close all")) return true
+                for (i in 0 until n.childCount) if (hasCloseAll(n.getChild(i))) return true
+                return false
+            }
+            return hasCloseAll(root)
+        }
+        return false
+    }
 }
