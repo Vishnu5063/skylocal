@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SkyLocal Overlay</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      pointer-events: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+    }
+    .ann-circle {
+      position: fixed;
+      width: 78px;
+      height: 78px;
+      margin: -39px 0 0 -39px;
+      border-radius: 50%;
+      border: 3.5px solid #4b8df8;
+      box-shadow: 0 0 0 8px rgba(75, 141, 248, 0.22);
+    }
+    .ann-pointer {
+      position: fixed;
+      width: 18px;
+      height: 18px;
+      margin: -9px 0 0 -9px;
+      border-radius: 50%;
+      background: #4b8df8;
+      border: 3px solid #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    }
+    .ann-note {
+      position: fixed;
+      transform: translate(-50%, -120%);
+      padding: 7px 12px;
+      border-radius: 10px;
+      background: rgba(16, 20, 26, 0.92);
+      color: #f2f4f7;
+      border: 1.5px solid #4b8df8;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="layer"></div>
+  <script>
+    const layer = document.getElementById("layer");
+    function render(items) {
+      layer.innerHTML = "";
+      for (const a of (items || [])) {
+        const el = document.createElement("div");
+        el.className = a.kind === "pointer" ? "ann-pointer" : (a.kind === "note" ? "ann-note" : "ann-circle");
+        el.style.left = (a.x * 100) + "%";
+        el.style.top = (a.y * 100) + "%";
+        if (a.kind === "note") el.textContent = a.text || "Look here";
+        layer.appendChild(el);
+      }
+    }
+    window.skyOverlay?.onClear(() => render([]));
+    function connect() {
+      const wsUrl = window.skyOverlay?.serverWs || "ws://127.0.0.1:8765/ws?device=overlay";
+      const ws = new WebSocket(wsUrl);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "hello" || msg.type === "annotations_updated") render(msg.annotations);
+          if (msg.type === "stopped") render([]);
+        } catch {}
+      };
+      ws.onclose = () => setTimeout(connect, 2500);
+    }
+    connect();
+  </script>
+</body>
+</html>

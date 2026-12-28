@@ -1,0 +1,77 @@
+/* SkyLocal Design System Tokens — Neutral Graphite (Dark) & Warm Alabaster (Light) */
+
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Dark Theme Default — calm studio obsidian (zero purple/violet clichés) */
+  --bg-canvas: #0e1013;
+  --bg-rail: #121519;
+  --bg-surface: #161a1f;
+  --bg-elevated: #1c2128;
+  --bg-hover: #222830;
+  --bg-input: #14181d;
+
+  --text-primary: #f2f4f7;
+  --text-secondary: #a1aab6;
+  --text-muted: #6f7885;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --accent: #4b8df8;
+  --accent-hover: #3b7be6;
+  --accent-soft: rgba(75, 141, 248, 0.14);
+  --accent-ink: #ffffff;
+
+  --ok: #2ea075;
+  --ok-soft: rgba(46, 160, 117, 0.14);
+  --warn: #e09f3e;
+  --warn-soft: rgba(224, 159, 62, 0.15);
+  --danger: #e05252;
+  --danger-soft: rgba(224, 82, 82, 0.15);
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.42);
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --rail-width: 228px;
+  --topbar-height: 54px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f6f6f4;
+  --bg-rail: #efefe9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #fafaf8;
+  --bg-hover: #e9e9e3;
+  --bg-input: #f2f2ee;
+
+  --text-primary: #14171a;
+  --text-secondary: #4e5662;
+  --text-muted: #79828f;
+
+  --border-subtle: rgba(20, 23, 26, 0.09);
+  --border-strong: rgba(20, 23, 26, 0.17);
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-ink: #ffffff;
+
+  --ok: #1f835c;
+  --ok-soft: rgba(31, 131, 92, 0.1);
+  --warn: #b77718;
+  --warn-soft: rgba(183, 119, 24, 0.12);
+  --danger: #c73737;
+  --danger-soft: rgba(199, 55, 55, 0.1);
+
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.12);
+}

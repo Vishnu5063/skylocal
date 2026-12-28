@@ -1,0 +1,15 @@
+{
+  "name": "skylocal-desktop",
+  "version": "1.0.0",
+  "description": "Transparent click-through floating overlay & system tray shell for SkyLocal (OpenAI Skydive-style desktop control)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
