@@ -21,7 +21,8 @@ irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.
 ```
 
 ### Samsung Galaxy S24 & Tab S9 FE (Native Android APK — Opensky for Android!)
-Download **`SkyLocal-S24-v1.0.apk`** directly from [GitHub Releases](https://github.com/Vishnu5063/skylocal/releases/tag/v1.0-s24) and install on your S24 or Tab S9 FE:
+Download **`SkyLocal-S24-v1.0.apk`** (5.5 MB) directly on your S24 or Tab S9 FE:  
+**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v1.0.apk**
 1. Open the app and enable the 3 permissions: **Accessibility Screen Control**, **Floating Overlay**, and **Microphone**.
 2. Tap **Start Floating Opensky Bar**.
 3. Works **100% offline** with zero token limits (`open YouTube`, `show numbers` → `tap 4`, `scroll down`, `again`, `tap Search`, `type hello`, `home`, `back`, `screenshot`, `flashlight on`, `timer 5 min`, `stop`/`ruko`).
