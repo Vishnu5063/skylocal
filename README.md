@@ -14,7 +14,13 @@
 
 ## Quick Start (PC — Windows, macOS, Linux)
 
-### 1. Start the App
+### Windows 11 (Zero-Git, Single Line in PowerShell)
+Open PowerShell and paste this single line — it downloads SkyLocal, starts Ollama, pulls `qwen3-vl:2b`, installs Python dependencies, creates a **SkyLocal** Desktop shortcut, and launches it:
+```powershell
+irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.ps1 | iex
+```
+
+### 1. Start the App (Manual / Already Downloaded)
 - **macOS / Linux:**
   ```bash
   chmod +x start.sh install_models.sh
