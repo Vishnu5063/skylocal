@@ -403,57 +403,75 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         }
 
         if (out.runGoal != null) {
-            runAutonomousGoal(out.runGoal)
+            runAutonomousGoal(out.runGoal, out.wikiQuery)
             return
         }
 
         setStatus(out.message, speakIt = true)
     }
 
-    private fun runAutonomousGoal(goal: String) {
-        val svc = SkyAccessibilityService.instance
-        if (svc == null) {
-            setStatus("Enable Accessibility Service first", true)
-            return
-        }
+    private fun runAutonomousGoal(goal: String, wikiQuery: String? = null) {
         agentJob?.cancel()
         agentJob = scope.launch {
+            // Try free concise Wikipedia summary first for factual "who is / define" lookups
+            if (wikiQuery != null && !OnDeviceBrain.hasModel(this@FloatingOverlayService)) {
+                val ans = withContext(Dispatchers.IO) { PhoneTools.fetchQuickAnswer(wikiQuery) }
+                if (ans != null) {
+                    setStatus(ans, true)
+                    return@launch
+                }
+            }
+
+            val svc = SkyAccessibilityService.instance
             val recent = mutableListOf<String>()
-            for (step in 1..10) {
-                val pkg = svc.currentPackage
-                if (SkyAccessibilityService.isSensitivePackage(pkg)) {
+            val memories = engine.memory.getMemories()
+            for (step in 1..8) {
+                val pkg = svc?.currentPackage.orEmpty()
+                if (pkg.isNotEmpty() && SkyAccessibilityService.isSensitivePackage(pkg)) {
                     setStatus("Paused on sensitive app ($pkg)", true)
                     return@launch
                 }
-                val nodes = svc.snapshotUi(40)
+                val nodes = svc?.snapshotUi(36).orEmpty()
                 val summary = nodes.joinToString("\n") { n ->
                     "[${n.id}] \"${n.label}\"" +
                         (if (n.editable) " (input)" else "") +
                         (if (n.isPassword) " (PASSWORD)" else "")
                 }
-                setStatus("Step $step/10: thinking…")
+                val modeTag = if (prefs.provider == "on_device") "on-device" else "local server"
+                setStatus("Step $step/8: thinking ($modeTag)…")
                 val res = withContext(Dispatchers.IO) {
-                    LocalBrainClient.planNextStep(prefs, goal, pkg, summary, recent, step, 10)
+                    LocalBrainClient.planNextStep(
+                        context = this@FloatingOverlayService,
+                        prefs = prefs,
+                        goal = goal,
+                        appPkg = pkg.ifBlank { "launcher" },
+                        controlsSummary = summary,
+                        recentSteps = recent,
+                        memories = memories,
+                        step = step,
+                        maxSteps = 8
+                    )
                 }
-                val dec = res.getOrElse {
-                    setStatus("Offline command mode only — start Ollama on PC (${it.message?.take(40)})", true)
-                    return@launch
-                }
-                if (dec.status == "done" || dec.actionType == "none") {
-                    setStatus(dec.speak.ifBlank { "Done!" }, true)
-                    badgesView?.clear()
-                    return@launch
-                }
-                if (dec.status == "ask_user") {
-                    setStatus(dec.speak.ifBlank { dec.thought }, true)
+                val dec = res.getOrElse { err ->
+                    // Fallback to free Wikipedia summary if brain not yet downloaded
+                    if (wikiQuery != null) {
+                        val ans = withContext(Dispatchers.IO) { PhoneTools.fetchQuickAnswer(wikiQuery) }
+                        if (ans != null) { setStatus(ans, true); return@launch }
+                    }
+                    setStatus(err.message ?: "Download On-Device Brain in SkyLocal app!", true)
                     return@launch
                 }
 
                 when (dec.actionType) {
+                    "reply" -> {
+                        val text = dec.args.optString("text", dec.speak.ifBlank { dec.thought })
+                        setStatus(text.take(220), true)
+                        return@launch
+                    }
                     "tap_node" -> {
                         val id = dec.args.optInt("id", -1)
-                        val node = svc.findNodeById(id)
-                        if (node != null) {
+                        val node = svc?.findNodeById(id)
+                        if (svc != null && node != null) {
                             val risky = SkyAccessibilityService.isRiskyLabel(node.label, node.isPassword)
                             if (prefs.approvalMode == "guide") {
                                 badgesView?.flashHighlight(node)
@@ -479,13 +497,13 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                     "type" -> {
                         val txt = dec.args.optString("text", "")
                         val id = if (dec.args.has("id")) dec.args.optInt("id") else null
-                        svc.typeText(txt, id)
+                        svc?.typeText(txt, id)
                         recent.add("typed ${txt.length} chars")
                         setStatus(dec.speak.ifBlank { "Typed text" })
                     }
                     "scroll", "swipe" -> {
                         val dir = dec.args.optString("direction", "down")
-                        svc.swipe(dir)
+                        svc?.swipe(dir)
                         recent.add("swipe $dir")
                         setStatus(dec.speak.ifBlank { "Swiped $dir" })
                     }
@@ -495,20 +513,47 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                         recent.add(o.message)
                         setStatus(dec.speak.ifBlank { o.message })
                     }
-                    "back" -> { svc.globalBack(); recent.add("back") }
-                    "home" -> { svc.globalHome(); recent.add("home") }
-                    "recents" -> { svc.globalRecents(); recent.add("recents") }
-                    "notifications" -> { svc.globalNotifications(); recent.add("notifications") }
+                    "back" -> { svc?.globalBack(); recent.add("back") }
+                    "home" -> { svc?.globalHome(); recent.add("home") }
+                    "recents" -> { svc?.globalRecents(); recent.add("recents") }
+                    "notifications" -> { svc?.globalNotifications(); recent.add("notifications") }
+                    "battery" -> { setStatus(PhoneTools.batterySummary(this@FloatingOverlayService), true); return@launch }
+                    "note" -> {
+                        val txt = dec.args.optString("text", goal)
+                        engine.memory.addNote(txt)
+                        setStatus("Saved note: ${txt.take(40)}", true)
+                        return@launch
+                    }
+                    "remember" -> {
+                        val txt = dec.args.optString("text", goal)
+                        engine.memory.addMemory(txt)
+                        setStatus("Remembered!", true)
+                        return@launch
+                    }
                     "search" -> {
-                        val q = dec.args.optString("query", "")
+                        val q = dec.args.optString("query", goal)
                         engine.executeLocal("search $q")
-                        recent.add("search $q")
+                        return@launch
+                    }
+                    "navigate" -> {
+                        setStatus(PhoneTools.navigateMaps(this@FloatingOverlayService, dec.args.optString("to", goal)), true)
+                        return@launch
                     }
                     "wait" -> delay(dec.args.optLong("ms", 900L).coerceIn(200L, 4000L))
                 }
-                delay(700)
+
+                if (dec.status == "done" || dec.actionType == "none") {
+                    setStatus(dec.speak.ifBlank { "Done!" }, true)
+                    badgesView?.clear()
+                    return@launch
+                }
+                if (dec.status == "ask_user") {
+                    setStatus(dec.speak.ifBlank { dec.thought }, true)
+                    return@launch
+                }
+                delay(650)
             }
-            setStatus("Reached 10 steps — tap Mic to continue.", true)
+            setStatus("Finished 8 steps — tap Mic to continue.", true)
         }
     }
 

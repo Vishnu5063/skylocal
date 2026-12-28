@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.view.KeyEvent
 import java.util.Locale
 
 data class CommandOutcome(
@@ -18,11 +19,13 @@ data class CommandOutcome(
     val needsApproval: Boolean = false,
     val approvalAction: (() -> String)? = null,
     val approvalReason: String = "",
-    val runGoal: String? = null
+    val runGoal: String? = null,
+    val wikiQuery: String? = null
 )
 
 class CommandEngine(private val context: Context, private val prefs: Prefs) {
 
+    val memory = LocalMemory(context)
     private var lastRepeatable: (() -> CommandOutcome)? = null
 
     fun executeLocal(raw: String): CommandOutcome {
@@ -30,53 +33,113 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
         val low = text.lowercase(Locale.US).trim(' ', '.', '!', '?')
         val svc = SkyAccessibilityService.instance
 
-        if (low.isEmpty()) return CommandOutcome("Say or type a command.")
+        if (low.isEmpty()) return CommandOutcome("Say or type anything.")
 
         if (low in setOf("stop", "cancel", "ruko", "band karo", "halt")) {
             return CommandOutcome("Stopped.", clearMarks = true)
         }
-
         if (low in setOf("clear", "clear marks", "hide numbers", "hide marks")) {
             return CommandOutcome("Cleared marks.", clearMarks = true)
         }
-
         if (low in setOf("again", "more", "a little more", "repeat", "aur")) {
             return lastRepeatable?.invoke() ?: CommandOutcome("Nothing to repeat yet.")
         }
 
-        // System actions (work even on home screen!)
-        if (low in setOf("home", "go home")) {
-            val ok = svc?.globalHome() ?: false
-            return CommandOutcome(if (ok) "Home" else "Enable SkyLocal Screen Control in Accessibility.")
+        // Personal Memory & Notes (persisted forever on S24!)
+        Regex("^(?:remember|remember that|don't forget|save memory)[:\\s]+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                memory.addMemory(m.groupValues[1])
+                return CommandOutcome("Remembered permanently on this phone.")
+            }
+        if (low in setOf("what do you remember", "memories", "show memory", "list memories")) {
+            val mems = memory.getMemories()
+            return CommandOutcome(if (mems.isEmpty()) "No memories yet. Say 'remember ...'" else mems.take(5).joinToString(" • "))
         }
-        if (low in setOf("back", "go back", "wapas")) {
-            val ok = svc?.globalBack() ?: false
-            return CommandOutcome(if (ok) "Back" else "Enable Accessibility first.")
-        }
-        if (low in setOf("recents", "recent apps", "switch app")) {
-            val ok = svc?.globalRecents() ?: false
-            return CommandOutcome(if (ok) "Recents" else "Enable Accessibility first.")
-        }
-        if (low in setOf("notifications", "show notifications")) {
-            val ok = svc?.globalNotifications() ?: false
-            return CommandOutcome(if (ok) "Notifications opened" else "Enable Accessibility first.")
-        }
-        if (low in setOf("quick settings", "control center")) {
-            val ok = svc?.globalQuickSettings() ?: false
-            return CommandOutcome(if (ok) "Quick settings opened" else "Enable Accessibility first.")
-        }
-        if (low in setOf("screenshot", "take screenshot", "take a screenshot")) {
-            val ok = svc?.globalScreenshot() ?: false
-            return CommandOutcome(if (ok) "Screenshot taken!" else "Enable Accessibility first.")
+        Regex("^(?:note|take a note|save note|write note)[:\\s]+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                memory.addNote(m.groupValues[1])
+                return CommandOutcome("Note saved: ${m.groupValues[1].take(45)}")
+            }
+        if (low in setOf("read notes", "show notes", "my notes", "list notes")) {
+            val notes = memory.getNotes()
+            return CommandOutcome(if (notes.isEmpty()) "No notes saved yet." else notes.take(5).joinToString(" • "))
         }
 
-        // Hardware controls (flashlight, volume, timer)
-        if (low.contains("flashlight on") || low.contains("torch on")) return setTorch(true)
-        if (low.contains("flashlight off") || low.contains("torch off")) return setTorch(false)
-        if (low.contains("volume up") || low == "louder") return adjustVolume(AudioManager.ADJUST_RAISE)
-        if (low.contains("volume down") || low == "quieter") return adjustVolume(AudioManager.ADJUST_LOWER)
-        if (low == "mute") return adjustVolume(AudioManager.ADJUST_MUTE)
+        // Clipboard
+        Regex("^(?:copy)[:\\s]+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return CommandOutcome(PhoneTools.copyClipboard(context, m.groupValues[1]))
+        }
+        if (low in setOf("read clipboard", "what's copied", "clipboard")) {
+            return CommandOutcome(PhoneTools.readClipboard(context))
+        }
 
+        // Instant math
+        val mathCandidate = low.removePrefix("calculate ").removePrefix("calc ").removePrefix("what is ").removePrefix("what's ").trim()
+        PhoneTools.safeCalc(mathCandidate)?.let { ans ->
+            if (mathCandidate.any { it in "+-*/%×÷" }) {
+                return CommandOutcome("$mathCandidate = $ans")
+            }
+        }
+
+        // Battery
+        if (low in setOf("battery", "battery level", "battery status", "charge")) {
+            return CommandOutcome(PhoneTools.batterySummary(context))
+        }
+
+        // Phone Calls (asks confirmation before opening dialer for safety!)
+        Regex("^(?:call|dial|phone)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val who = m.groupValues[1].trim()
+            val num = if (who.replace(" ", "").matches(Regex("[+0-9\\-]{3,}"))) {
+                who
+            } else {
+                PhoneTools.findContactNumber(context, who)?.second ?: return CommandOutcome("Contact '$who' not found (check Contacts permission).")
+            }
+            return CommandOutcome(
+                message = "Call $who ($num)?",
+                needsApproval = true,
+                approvalReason = "Confirm before calling",
+                approvalAction = { PhoneTools.placeCallIntent(context, num) }
+            )
+        }
+
+        // SMS / Text messaging (always confirms!)
+        Regex("^(?:text|sms|message)\\s+([^\\s]+)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val who = m.groupValues[1].trim()
+            val body = m.groupValues[2].trim()
+            val num = if (who.matches(Regex("[+0-9\\-]{3,}"))) {
+                who
+            } else {
+                PhoneTools.findContactNumber(context, who)?.second ?: ""
+            }
+            return CommandOutcome(
+                message = "Send SMS to $who?",
+                needsApproval = true,
+                approvalReason = "Confirm before opening message",
+                approvalAction = { PhoneTools.sendSmsIntent(context, num, body) }
+            )
+        }
+
+        // WhatsApp quick share
+        Regex("^(?:whatsapp|wa)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val msg = m.groupValues[1].trim()
+            return CommandOutcome(
+                message = "Open WhatsApp with message?",
+                needsApproval = true,
+                approvalReason = "Confirm before messaging",
+                approvalAction = { PhoneTools.sendWhatsAppIntent(context, msg) }
+            )
+        }
+
+        // Alarms & Timers & Calendar
+        Regex("^(?:set (?:an )?alarm(?: for)?|alarm)\\s+(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                var hr = m.groupValues[1].toIntOrNull() ?: 7
+                val min = m.groupValues[2].toIntOrNull() ?: 0
+                val ampm = m.groupValues[3].lowercase(Locale.US)
+                if (ampm == "pm" && hr < 12) hr += 12
+                if (ampm == "am" && hr == 12) hr = 0
+                return CommandOutcome(PhoneTools.setAlarm(context, hr.coerceIn(0, 23), min.coerceIn(0, 59)))
+            }
         Regex("^(?:set (?:a )?timer(?: for)?|timer)\\s+(\\d+)\\s*(s|sec|seconds?|m|min|minutes?|h|hr|hours?)", RegexOption.IGNORE_CASE)
             .find(text)?.let { m ->
                 val amount = m.groupValues[1].toIntOrNull() ?: 1
@@ -88,132 +151,142 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
                 }
                 return startTimer(secs, "SkyLocal Timer")
             }
+        Regex("^(?:add event|calendar|schedule)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return CommandOutcome(PhoneTools.addCalendarEvent(context, m.groupValues[1].trim()))
+        }
 
-        // Scroll / Swipe (English + Hindi)
+        // Maps / Navigation
+        Regex("^(?:navigate to|directions to|take me to|route to)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return CommandOutcome(PhoneTools.navigateMaps(context, m.groupValues[1].trim()))
+        }
+
+        // Camera & Media
+        if (low in setOf("open camera", "take selfie", "take photo", "camera")) {
+            return CommandOutcome(PhoneTools.openCamera(context, video = false))
+        }
+        if (low in setOf("record video", "video camera")) {
+            return CommandOutcome(PhoneTools.openCamera(context, video = true))
+        }
+        Regex("^play\\s+(.+?)\\s+on\\s+(youtube|spotify)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return CommandOutcome(PhoneTools.playMediaSearch(context, m.groupValues[1].trim(), m.groupValues[2].lowercase()))
+        }
+        if (low in setOf("pause music", "pause song", "play music", "resume music")) {
+            return CommandOutcome(PhoneTools.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        }
+        if (low in setOf("next song", "next track", "skip song")) {
+            return CommandOutcome(PhoneTools.mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT))
+        }
+        if (low in setOf("previous song", "prev song", "previous track")) {
+            return CommandOutcome(PhoneTools.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+        }
+
+        // System settings toggles/pages
+        if (low in setOf("wifi", "wi-fi", "wifi settings")) return CommandOutcome(PhoneTools.openSettingsPage(context, Settings.ACTION_WIFI_SETTINGS, "Wi-Fi Settings"))
+        if (low in setOf("bluetooth", "bluetooth settings")) return CommandOutcome(PhoneTools.openSettingsPage(context, Settings.ACTION_BLUETOOTH_SETTINGS, "Bluetooth Settings"))
+        if (low in setOf("airplane", "airplane mode", "flight mode")) return CommandOutcome(PhoneTools.openSettingsPage(context, Settings.ACTION_AIRPLANE_MODE_SETTINGS, "Airplane Mode"))
+        if (low in setOf("brightness", "display", "display settings", "dark mode")) return CommandOutcome(PhoneTools.openSettingsPage(context, Settings.ACTION_DISPLAY_SETTINGS, "Display Settings"))
+        if (low in setOf("hotspot", "hotspot settings", "tethering")) return CommandOutcome(PhoneTools.openSettingsPage(context, Settings.ACTION_WIRELESS_SETTINGS, "Network & Hotspot"))
+        if (low.contains("flashlight on") || low.contains("torch on")) return setTorch(true)
+        if (low.contains("flashlight off") || low.contains("torch off")) return setTorch(false)
+        if (low.contains("volume up") || low == "louder") return adjustVolume(AudioManager.ADJUST_RAISE)
+        if (low.contains("volume down") || low == "quieter") return adjustVolume(AudioManager.ADJUST_LOWER)
+        if (low == "mute") return adjustVolume(AudioManager.ADJUST_MUTE)
+
+        // System global navigation
+        if (low in setOf("home", "go home")) return CommandOutcome(if (svc?.globalHome() == true) "Home" else "Enable Accessibility first.")
+        if (low in setOf("back", "go back", "wapas")) return CommandOutcome(if (svc?.globalBack() == true) "Back" else "Enable Accessibility first.")
+        if (low in setOf("recents", "recent apps", "switch app")) return CommandOutcome(if (svc?.globalRecents() == true) "Recents" else "Enable Accessibility first.")
+        if (low in setOf("notifications", "show notifications")) return CommandOutcome(if (svc?.globalNotifications() == true) "Notifications" else "Enable Accessibility first.")
+        if (low in setOf("quick settings", "control center")) return CommandOutcome(if (svc?.globalQuickSettings() == true) "Quick settings" else "Enable Accessibility first.")
+        if (low in setOf("screenshot", "take screenshot", "take a screenshot")) return CommandOutcome(if (svc?.globalScreenshot() == true) "Screenshot taken!" else "Enable Accessibility first.")
+
+        // Scroll / Swipe
         if (low in setOf("scroll down", "swipe down", "down", "neeche", "neeche scroll")) {
-            val fn: () -> CommandOutcome = {
-                val ok = svc?.swipe("down") ?: false
-                CommandOutcome(if (ok) "Scrolled down" else "Enable Accessibility first.")
-            }
-            lastRepeatable = fn
-            return fn()
+            val fn: () -> CommandOutcome = { CommandOutcome(if (svc?.swipe("down") == true) "Scrolled down" else "Enable Accessibility first.") }
+            lastRepeatable = fn; return fn()
         }
         if (low in setOf("scroll up", "swipe up", "up", "upar", "upar scroll")) {
-            val fn: () -> CommandOutcome = {
-                val ok = svc?.swipe("up") ?: false
-                CommandOutcome(if (ok) "Scrolled up" else "Enable Accessibility first.")
-            }
-            lastRepeatable = fn
-            return fn()
+            val fn: () -> CommandOutcome = { CommandOutcome(if (svc?.swipe("up") == true) "Scrolled up" else "Enable Accessibility first.") }
+            lastRepeatable = fn; return fn()
         }
         if (low in setOf("swipe left", "left")) {
-            val fn: () -> CommandOutcome = {
-                val ok = svc?.swipe("left") ?: false
-                CommandOutcome(if (ok) "Swiped left" else "Enable Accessibility first.")
-            }
-            lastRepeatable = fn
-            return fn()
+            val fn: () -> CommandOutcome = { CommandOutcome(if (svc?.swipe("left") == true) "Swiped left" else "Enable Accessibility first.") }
+            lastRepeatable = fn; return fn()
         }
         if (low in setOf("swipe right", "right")) {
-            val fn: () -> CommandOutcome = {
-                val ok = svc?.swipe("right") ?: false
-                CommandOutcome(if (ok) "Swiped right" else "Enable Accessibility first.")
-            }
-            lastRepeatable = fn
-            return fn()
+            val fn: () -> CommandOutcome = { CommandOutcome(if (svc?.swipe("right") == true) "Swiped right" else "Enable Accessibility first.") }
+            lastRepeatable = fn; return fn()
         }
 
-        // Set-of-Mark numbered badges overlay (signature Opensky feature!)
+        // Set-of-Mark numbered overlay + tap
         if (low in setOf("show numbers", "numbers", "inspect", "scan", "label buttons", "som")) {
             if (svc == null) return CommandOutcome("Enable Accessibility Service first.")
             val nodes = svc.snapshotUi(40)
-            return CommandOutcome(
-                message = "Numbered ${nodes.size} controls. Say 'tap <number>'!",
-                showNumbers = nodes
-            )
+            return CommandOutcome("Numbered ${nodes.size} controls. Say 'tap <number>'!", showNumbers = nodes)
+        }
+        Regex("^(?:tap|click|press|select)\\s+(?:#|number\\s+)?(\\d+)$", RegexOption.IGNORE_CASE).find(low)?.let { m ->
+            if (svc == null) return CommandOutcome("Enable Accessibility Service first.")
+            val id = m.groupValues[1].toIntOrNull() ?: return CommandOutcome("Invalid number.")
+            val node = svc.findNodeById(id) ?: return CommandOutcome("Say 'show numbers' first — #$id not found.")
+            return gatedClick(svc, node)
+        }
+        Regex("^(?:tap|click|press|select)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            if (svc == null) return CommandOutcome("Enable Accessibility Service first.")
+            val node = svc.findNodeByLabel(m.groupValues[1].trim()) ?: return CommandOutcome("No button matching '${m.groupValues[1].trim()}' on screen.")
+            return gatedClick(svc, node)
+        }
+        Regex("^(?:type|write|enter)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            if (svc == null) return CommandOutcome("Enable Accessibility Service first.")
+            val toType = m.groupValues[1]
+            if (prefs.approvalMode == "ask") {
+                return CommandOutcome(
+                    "Confirm typing ${toType.length} chars?",
+                    needsApproval = true,
+                    approvalReason = "Ask Always mode",
+                    approvalAction = { if (svc.typeText(toType)) "Typed text." else "Tap a text box first." }
+                )
+            }
+            return CommandOutcome(if (svc.typeText(toType)) "Typed ${toType.length} chars." else "Tap a text box first.")
         }
 
-        // Tap by badge number
-        Regex("^(?:tap|click|press|select)\\s+(?:#|number\\s+)?(\\d+)$", RegexOption.IGNORE_CASE)
-            .find(low)?.let { m ->
-                if (svc == null) return CommandOutcome("Enable Accessibility Service first.")
-                val id = m.groupValues[1].toIntOrNull() ?: return CommandOutcome("Invalid number.")
-                val node = svc.findNodeById(id) ?: return CommandOutcome("Say 'show numbers' first — #$id not found.")
-                return gatedClick(svc, node)
-            }
-
-        // Tap by visible button text
-        Regex("^(?:tap|click|press|select)\\s+(.+)$", RegexOption.IGNORE_CASE)
-            .find(text)?.let { m ->
-                if (svc == null) return CommandOutcome("Enable Accessibility Service first.")
-                val label = m.groupValues[1].trim()
-                val node = svc.findNodeByLabel(label) ?: return CommandOutcome("No button matching '$label' on screen.")
-                return gatedClick(svc, node)
-            }
-
-        // Type text into focused input
-        Regex("^(?:type|write|enter)\\s+(.+)$", RegexOption.IGNORE_CASE)
-            .find(text)?.let { m ->
-                if (svc == null) return CommandOutcome("Enable Accessibility Service first.")
-                val toType = m.groupValues[1]
-                if (prefs.approvalMode == "ask") {
-                    return CommandOutcome(
-                        message = "Confirm typing ${toType.length} chars?",
-                        needsApproval = true,
-                        approvalReason = "Ask Always mode: type into focused field",
-                        approvalAction = { if (svc.typeText(toType)) "Typed text." else "No input field focused." }
-                    )
-                }
-                val ok = svc.typeText(toType)
-                return CommandOutcome(if (ok) "Typed ${toType.length} chars." else "Tap a text box first.")
-            }
-
-        // Open ANY installed app by fuzzy name
-        Regex("^(?:open|launch|start)\\s+(.+)$", RegexOption.IGNORE_CASE)
-            .find(text)?.let { m ->
-                val target = m.groupValues[1].trim()
-                return openAppByName(target)
-            }
+        // Open ANY installed app
+        Regex("^(?:open|launch|start)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return openAppByName(m.groupValues[1].trim())
+        }
 
         // Web search
-        Regex("^(?:search|search for|google|look up)\\s+(.+)$", RegexOption.IGNORE_CASE)
-            .find(text)?.let { m ->
-                val q = m.groupValues[1].trim()
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q)))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                return try {
-                    context.startActivity(intent)
-                    CommandOutcome("Searching '$q'")
-                } catch (e: Exception) {
-                    CommandOutcome("Could not open browser: ${e.message}")
-                }
-            }
+        Regex("^(?:search|search for|google|look up)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val q = m.groupValues[1].trim()
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return CommandOutcome("Searching '$q'")
+        }
 
-        // Not a direct fast command -> hand over to multi-step Local Ollama AI loop!
-        return CommandOutcome(message = "Thinking…", runGoal = text)
+        // Free Wikipedia quick knowledge lookup when online (unless on-device brain is ready to handle complex multi-step requests)
+        Regex("^(?:who is|who was|tell me about|define)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return CommandOutcome("Looking up '${m.groupValues[1].trim()}'…", wikiQuery = m.groupValues[1].trim(), runGoal = text)
+        }
+
+        // Hand everything else to the standalone on-device llama.cpp AI brain (NO PC needed!)
+        return CommandOutcome("Thinking on-device…", runGoal = text)
     }
 
     private fun gatedClick(svc: SkyAccessibilityService, node: UiNode): CommandOutcome {
         val risky = SkyAccessibilityService.isRiskyLabel(node.label, node.isPassword)
-        val mustAsk = prefs.approvalMode == "ask" || (prefs.approvalMode == "smart" && risky)
         if (prefs.approvalMode == "guide") {
-            return CommandOutcome("Pointing to '${node.label}' (Guide mode)", highlightNode = node)
+            return CommandOutcome("Guide: '${node.label}'", highlightNode = node)
         }
-        if (mustAsk) {
+        if (prefs.approvalMode == "ask" || (prefs.approvalMode == "smart" && risky)) {
             return CommandOutcome(
-                message = "Approve tapping '${node.label}'?",
+                message = "Tap '${node.label}'?",
                 highlightNode = node,
                 needsApproval = true,
-                approvalReason = if (risky) "Sensitive/irreversible control ('${node.label}')" else "Ask Always mode",
+                approvalReason = if (risky) "Sensitive/risky action ('${node.label}')" else "Ask Always mode",
                 approvalAction = { if (svc.clickNode(node.id)) "Tapped '${node.label}'" else "Tap failed." }
             )
         }
         val ok = svc.clickNode(node.id)
-        return CommandOutcome(
-            message = if (ok) "Tapped '${node.label}'" else "Could not tap '${node.label}'",
-            highlightNode = node,
-            clearMarks = true
-        )
+        return CommandOutcome(if (ok) "Tapped '${node.label}'" else "Could not tap '${node.label}'", highlightNode = node, clearMarks = true)
     }
 
     fun openAppByName(name: String): CommandOutcome {
@@ -223,19 +296,16 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
             return CommandOutcome("Opened Settings")
         }
         val pm = context.packageManager
-        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(launchIntent, 0)
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         val exact = apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US) == low }
         val fuzzy = exact ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US).contains(low) }
         if (fuzzy != null) {
-            val pkg = fuzzy.activityInfo.packageName
-            val intent = pm.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = pm.getLaunchIntentForPackage(fuzzy.activityInfo.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (intent != null) {
                 context.startActivity(intent)
                 return CommandOutcome("Opened ${fuzzy.loadLabel(pm)}")
             }
         }
-        // Website fallback
         if (low.contains(".")) {
             val url = if (low.startsWith("http")) name else "https://$name"
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -263,18 +333,16 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
         return CommandOutcome("Adjusted volume.")
     }
 
-    private fun startTimer(seconds: Int, label: String): CommandOutcome {
-        return try {
-            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-                putExtra(AlarmClock.EXTRA_LENGTH, seconds)
-                putExtra(AlarmClock.EXTRA_MESSAGE, label)
-                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            CommandOutcome("Timer set for ${seconds}s")
-        } catch (e: Exception) {
-            CommandOutcome("Timer error: ${e.message}")
+    private fun startTimer(seconds: Int, label: String): CommandOutcome = try {
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        context.startActivity(intent)
+        CommandOutcome("Timer set for ${seconds}s")
+    } catch (e: Exception) {
+        CommandOutcome("Timer error: ${e.message}")
     }
 }

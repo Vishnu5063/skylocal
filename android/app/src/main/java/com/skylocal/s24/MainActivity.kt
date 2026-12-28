@@ -14,6 +14,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
@@ -24,18 +25,25 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     private lateinit var statusLabel: TextView
+    private lateinit var brainStatus: TextView
+    private lateinit var downloadBar: ProgressBar
+    private lateinit var downloadLabel: TextView
     private lateinit var accBtn: Button
     private lateinit var overlayBtn: Button
     private lateinit var micBtn: Button
     private lateinit var startBarBtn: Button
-    private lateinit var serverStatus: TextView
+    private lateinit var testOutput: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +57,11 @@ class MainActivity : AppCompatActivity() {
         refreshStatuses()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        uiScope.cancel()
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun cardBg(hex: String = "#161A1F"): GradientDrawable = GradientDrawable().apply {
@@ -58,64 +71,124 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi(): ScrollView {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0E1013"))
-        }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0E1013")) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(36))
+            setPadding(dp(20), dp(24), dp(20), dp(40))
         }
 
         root.addView(TextView(this).apply {
-            text = "SkyLocal for S24"
+            text = "SkyLocal S24  v2.0"
             setTextColor(Color.parseColor("#F2F4F7"))
             textSize = 24f
             paint.isFakeBoldText = true
         })
         root.addView(TextView(this).apply {
-            text = "Opensky-style voice & screen agent for your Samsung Galaxy S24 and Tab S9 FE — zero token limits."
+            text = "100% Standalone On-Device AI — NO PC required, zero token limits, works offline inside any app."
             setTextColor(Color.parseColor("#9BA5B4"))
-            textSize = 13.5f
+            textSize = 13f
             setPadding(0, dp(4), 0, dp(16))
         })
 
-        // Status & launch card
+        // Launch card
         val launchCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#161A1F")
+            background = cardBg()
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         statusLabel = TextView(this).apply {
-            text = "Checking permissions…"
-            setTextColor(Color.parseColor("#E3E8F0"))
+            text = "Checking setup…"
             textSize = 13f
-            setPadding(0, 0, 0, dp(12))
+            setPadding(0, 0, 0, dp(10))
         }
         launchCard.addView(statusLabel)
-
         startBarBtn = primaryBtn("Start Floating Bar") { toggleFloatingBar() }
         launchCard.addView(startBarBtn)
         root.addView(launchCard, marginBottom(14))
 
-        // 3-step permissions card
+        // Embedded on-device llama.cpp AI brain card (ZERO PC!)
+        val brainCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#141922")
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        brainCard.addView(sectionTitle("1. Built-In On-Device AI Brain (No PC)"))
+        brainStatus = TextView(this).apply {
+            text = "Checking downloaded GGUF brain…"
+            setTextColor(Color.parseColor("#A8B4C4"))
+            textSize = 12.5f
+            setPadding(0, 0, 0, dp(10))
+        }
+        brainCard.addView(brainStatus)
+
+        downloadBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = android.view.View.GONE
+        }
+        downloadLabel = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#8E99A8"))
+            visibility = android.view.View.GONE
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        brainCard.addView(downloadBar)
+        brainCard.addView(downloadLabel)
+
+        val btn15 = primaryBtn("Download Qwen2.5 1.5B (1.04 GB — Best for S24)") {
+            startDownload(OnDeviceBrain.CATALOG[0])
+        }
+        val btn05 = secondaryBtn("Download Qwen2.5 0.5B (468 MB — Fast / Tab S9 FE)") {
+            startDownload(OnDeviceBrain.CATALOG[1])
+        }
+        brainCard.addView(btn15, marginBottom(8))
+        brainCard.addView(btn05, marginBottom(10))
+
+        val testRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val testInput = styledInput("Test brain offline (e.g. say hi)", "").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        val testBtn = secondaryBtn("Ask") {
+            val q = testInput.text.toString().trim()
+            if (q.isEmpty()) return@secondaryBtn
+            testOutput.text = "Thinking on-device…"
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    OnDeviceBrain.complete(this@MainActivity, q, "Answer concisely in 1-2 sentences.", 120)
+                }
+                testOutput.text = res.getOrElse { it.message ?: "Error" }
+            }
+        }
+        testRow.addView(testInput)
+        testRow.addView(testBtn)
+        brainCard.addView(testRow)
+        testOutput = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#C7D2E0"))
+            textSize = 12.5f
+            setPadding(0, dp(8), 0, 0)
+        }
+        brainCard.addView(testOutput)
+        root.addView(brainCard, marginBottom(14))
+
+        // Permissions card
         val permCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg()
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        permCard.addView(sectionTitle("1. One-Time Permissions"))
+        permCard.addView(sectionTitle("2. Permissions (One-Time)"))
         accBtn = secondaryBtn("Enable Screen Control (Accessibility)") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         overlayBtn = secondaryBtn("Allow Floating Bar Over Apps") {
-            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-            startActivity(intent)
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
-        micBtn = secondaryBtn("Allow Microphone (Voice)") {
-            val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                perms.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        micBtn = secondaryBtn("Allow Mic, Contacts & Alerts") {
+            val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms.add(Manifest.permission.POST_NOTIFICATIONS)
             ActivityCompat.requestPermissions(this, perms.toTypedArray(), 101)
         }
         permCard.addView(accBtn, marginBottom(8))
@@ -123,85 +196,93 @@ class MainActivity : AppCompatActivity() {
         permCard.addView(micBtn)
         root.addView(permCard, marginBottom(14))
 
-        // Local AI brain config card
-        val aiCard = LinearLayout(this).apply {
+        // Settings & optional PC server
+        val cfgCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg()
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        aiCard.addView(sectionTitle("2. Optional: Connect PC Ollama (qwen3-vl:2b)"))
-        aiCard.addView(TextView(this).apply {
-            text = "All built-in voice commands (open apps, tap text, show numbers, scroll, search, timer, flashlight) work offline on your S24 with NO PC. Connect Ollama on Wi-Fi/Tailscale for multi-step AI tasks."
-            setTextColor(Color.parseColor("#8E99A8"))
-            textSize = 12f
-            setPadding(0, 0, 0, dp(10))
-        })
-
-        val urlInput = styledInput("Ollama URL (e.g. http://192.168.0.105:11434)", prefs.ollamaUrl)
-        val modelInput = styledInput("Model (default qwen3-vl:2b)", prefs.model)
+        cfgCard.addView(sectionTitle("3. Safety & Optional PC Mode"))
+        val providers = listOf("on_device", "ollama", "openai_compat")
+        val provSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("On-Device llama.cpp (No PC)", "PC Ollama (Optional Wi-Fi)", "Custom OpenAI-Compatible URL"))
+            setSelection(providers.indexOf(prefs.provider).coerceAtLeast(0))
+            setBackgroundColor(Color.parseColor("#1D232B"))
+        }
+        val modes = listOf("smart", "ask", "guide")
         val modeSpinner = Spinner(this).apply {
-            val modes = listOf("smart", "ask", "guide")
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Smart Auto (Recommended)", "Ask Always", "Guide Only"))
             setSelection(modes.indexOf(prefs.approvalMode).coerceAtLeast(0))
             setBackgroundColor(Color.parseColor("#1D232B"))
         }
+        val urlInput = styledInput("Optional PC Ollama URL", prefs.ollamaUrl)
         val speakSwitch = Switch(this).apply {
             text = "Speak replies aloud"
             setTextColor(Color.parseColor("#E3E8F0"))
             isChecked = prefs.speakReplies
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(6), 0, dp(8))
         }
-
-        serverStatus = TextView(this).apply {
-            text = "Not tested yet"
-            setTextColor(Color.parseColor("#8E99A8"))
-            textSize = 12f
-            setPadding(0, dp(8), 0, 0)
-        }
-
-        aiCard.addView(urlInput, marginBottom(8))
-        aiCard.addView(modelInput, marginBottom(8))
-        aiCard.addView(modeSpinner, marginBottom(4))
-        aiCard.addView(speakSwitch)
-
-        val saveBtn = primaryBtn("Save & Test PC Connection") {
+        cfgCard.addView(provSpinner, marginBottom(8))
+        cfgCard.addView(modeSpinner, marginBottom(8))
+        cfgCard.addView(urlInput, marginBottom(4))
+        cfgCard.addView(speakSwitch)
+        cfgCard.addView(primaryBtn("Save Preferences") {
+            prefs.provider = providers[provSpinner.selectedItemPosition]
+            prefs.approvalMode = modes[modeSpinner.selectedItemPosition]
             prefs.ollamaUrl = urlInput.text.toString()
-            prefs.model = modelInput.text.toString().ifBlank { "qwen3-vl:2b" }
-            prefs.approvalMode = listOf("smart", "ask", "guide")[modeSpinner.selectedItemPosition]
             prefs.speakReplies = speakSwitch.isChecked
-            serverStatus.text = "Testing ${prefs.ollamaUrl}…"
-            CoroutineScope(Dispatchers.Main).launch {
-                val (ok, msg) = withContext(Dispatchers.IO) { LocalBrainClient.checkHealth(prefs) }
-                serverStatus.text = msg
-                serverStatus.setTextColor(Color.parseColor(if (ok) "#2EA075" else "#E09F3E"))
-            }
-        }
-        aiCard.addView(saveBtn)
-        aiCard.addView(serverStatus)
-        root.addView(aiCard, marginBottom(14))
+            Toast.makeText(this, "Saved (${prefs.provider})", Toast.LENGTH_SHORT).show()
+            refreshStatuses()
+        })
+        root.addView(cfgCard, marginBottom(14))
 
-        // Quick command examples
+        // Capabilities cheatsheet
         val helpCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg()
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        helpCard.addView(sectionTitle("Voice Commands You Can Say Right Away"))
+        helpCard.addView(sectionTitle("Everything You Can Say (Zero PC)"))
         helpCard.addView(TextView(this).apply {
-            text = "• \"open YouTube\" / \"open WhatsApp\" / \"open Settings\"\n" +
-                "• \"show numbers\" → \"tap 4\"  (exact Set-of-Mark badges!)\n" +
-                "• \"tap Search\" / \"scroll down\" / \"again\"\n" +
-                "• \"type hello\" / \"home\" / \"back\" / \"screenshot\"\n" +
-                "• \"flashlight on\" / \"volume up\" / \"timer 5 min\"\n" +
-                "• \"search weather today\" / \"stop\" (or \"ruko\")"
+            text = "• Apps & UI: \"open YouTube\", \"show numbers\" → \"tap 4\", \"tap Search\", \"scroll down\", \"again\", \"type hello\"\n" +
+                "• Calls & Messages: \"call Mom\", \"text Rahul on my way\", \"whatsapp hello\"\n" +
+                "• Time & Travel: \"set alarm 7 am\", \"timer 10 min\", \"add event Meeting\", \"navigate to airport\"\n" +
+                "• Media & Camera: \"play lofi on YouTube\", \"play Drake on Spotify\", \"pause music\", \"take selfie\"\n" +
+                "• System: \"battery\", \"wifi\", \"bluetooth\", \"brightness\", \"flashlight on/off\", \"volume up\", \"screenshot\"\n" +
+                "• Memory & Math: \"remember ...\", \"note ...\", \"read notes\", \"calc 18% of 2450\", \"clipboard\"\n" +
+                "• Any question or multi-step task: handled by your on-device Qwen2.5 brain offline!"
             setTextColor(Color.parseColor("#B8C2D1"))
-            textSize = 12.5f
+            textSize = 12.2f
             setLineSpacing(dp(4).toFloat(), 1.0f)
         })
         root.addView(helpCard)
 
         scroll.addView(root)
         return scroll
+    }
+
+    private fun startDownload(spec: OnDeviceModelSpec) {
+        downloadBar.visibility = android.view.View.VISIBLE
+        downloadLabel.visibility = android.view.View.VISIBLE
+        downloadBar.progress = 0
+        downloadLabel.text = "Downloading ${spec.label} (${spec.sizeLabel})…"
+        uiScope.launch {
+            val res = OnDeviceBrain.downloadModel(this@MainActivity, spec) { pct, dlMb, totalMb ->
+                runOnUiThread {
+                    downloadBar.progress = pct
+                    downloadLabel.text = "${spec.label}: $dlMb / $totalMb MB ($pct%)"
+                }
+            }
+            if (res.isSuccess) {
+                prefs.provider = "on_device"
+                downloadLabel.text = "Downloaded! Ready offline — zero PC & zero tokens."
+                downloadLabel.setTextColor(Color.parseColor("#2EA075"))
+                refreshStatuses()
+            } else {
+                downloadLabel.text = "Download failed: ${res.exceptionOrNull()?.message}"
+                downloadLabel.setTextColor(Color.parseColor("#E05252"))
+            }
+        }
     }
 
     private fun toggleFloatingBar() {
@@ -212,14 +293,8 @@ class MainActivity : AppCompatActivity() {
         val svcIntent = Intent(this, FloatingOverlayService::class.java)
         if (FloatingOverlayService.isRunning) {
             stopService(svcIntent)
-            Toast.makeText(this, "Floating bar stopped.", Toast.LENGTH_SHORT).show()
         } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svcIntent)
-            } else {
-                startService(svcIntent)
-            }
-            Toast.makeText(this, "Floating bar launched! Open any app and speak.", Toast.LENGTH_SHORT).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svcIntent) else startService(svcIntent)
         }
         refreshStatuses()
     }
@@ -228,22 +303,25 @@ class MainActivity : AppCompatActivity() {
         val hasAcc = SkyAccessibilityService.instance != null
         val hasOverlay = Settings.canDrawOverlays(this)
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val barOn = FloatingOverlayService.isRunning
+        val model = OnDeviceBrain.activeModelFile(this)
+
+        brainStatus.text = if (model != null) {
+            "✓ Ready on phone: ${model.name} (${model.length() / (1024 * 1024)} MB) — offline, unlimited!"
+        } else {
+            "Not downloaded yet. Built-in phone commands work right now; download Qwen2.5 below for full standalone AI."
+        }
+        brainStatus.setTextColor(Color.parseColor(if (model != null) "#2EA075" else "#E09F3E"))
 
         accBtn.text = if (hasAcc) "✓ Accessibility Screen Control ON" else "Enable Screen Control (Accessibility)"
         overlayBtn.text = if (hasOverlay) "✓ Floating Overlay Allowed" else "Allow Floating Bar Over Apps"
-        micBtn.text = if (hasMic) "✓ Microphone Allowed" else "Allow Microphone (Voice)"
-        startBarBtn.text = if (barOn) "Stop Floating Bar" else "Start Floating Opensky Bar"
+        micBtn.text = if (hasMic) "✓ Mic & Permissions Allowed" else "Allow Mic, Contacts & Alerts"
+        startBarBtn.text = if (FloatingOverlayService.isRunning) "Stop Floating Bar" else "Start Floating Opensky Bar"
 
         val missing = mutableListOf<String>()
         if (!hasAcc) missing.add("Accessibility")
-        if (!hasOverlay) missing.add("Floating overlay")
-        if (!hasMic) missing.add("Microphone")
-        statusLabel.text = if (missing.isEmpty()) {
-            "Ready — tap Start Floating Bar to use SkyLocal over any app on your S24."
-        } else {
-            "Turn on: ${missing.joinToString(", ")}"
-        }
+        if (!hasOverlay) missing.add("Overlay")
+        if (!hasMic) missing.add("Mic")
+        statusLabel.text = if (missing.isEmpty()) "All set — tap Start Floating Bar!" else "Turn on: ${missing.joinToString(", ")}"
         statusLabel.setTextColor(Color.parseColor(if (missing.isEmpty()) "#2EA075" else "#E09F3E"))
     }
 

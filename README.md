@@ -20,13 +20,18 @@ Open PowerShell and paste this single line — it downloads SkyLocal, starts Oll
 irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.ps1 | iex
 ```
 
-### Samsung Galaxy S24 & Tab S9 FE (Native Android APK — Opensky for Android!)
-Download **`SkyLocal-S24-v1.0.apk`** (5.5 MB) directly on your S24 or Tab S9 FE:  
-**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v1.0.apk**
-1. Open the app and enable the 3 permissions: **Accessibility Screen Control**, **Floating Overlay**, and **Microphone**.
-2. Tap **Start Floating Opensky Bar**.
-3. Works **100% offline** with zero token limits (`open YouTube`, `show numbers` → `tap 4`, `scroll down`, `again`, `tap Search`, `type hello`, `home`, `back`, `screenshot`, `flashlight on`, `timer 5 min`, `stop`/`ruko`).
-4. *(Optional)* Enter your Windows PC's Ollama URL (`http://192.168.x.x:11434`, model `qwen3-vl:2b`) for multi-step autonomous AI tasks on your phone/tablet!
+### Samsung Galaxy S24 & Tab S9 FE (v2.0 Standalone APK — No PC Required!)
+Download **`SkyLocal-S24-v2.0.apk`** (11 MB) directly on your S24 or Tab S9 FE:  
+**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v2.0.apk**
+*(Previous v1.0 lite build: `SkyLocal-S24-v1.0.apk`, 5.5 MB.)*
+1. Install the APK and tap **Download Qwen2.5 1.5B (1.04 GB — Best for S24)** or **Qwen2.5 0.5B (468 MB — Fast / Tab S9 FE)** once — embeds `llama.cpp` directly on your phone/tablet with **zero PC, zero cloud, zero token limits**.
+2. Enable the 3 one-time permissions: **Screen Control (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Floating Bar Over Apps**, and **Mic, Contacts & Alerts**.
+3. Tap **Start Floating Bar** to control your phone by voice from inside any app:
+   - **Apps & Screen UI:** `open YouTube`, `show numbers` → `tap 4`, `tap Search`, `scroll down`, `again`, `type hello`, `home`, `back`, `screenshot`
+   - **Calls & Messages (asks confirmation):** `call Mom`, `text Rahul on my way`, `whatsapp hello`
+   - **Time & Travel:** `set alarm 7 am`, `timer 10 min`, `add event Meeting`, `navigate to airport`
+   - **Media, Tools & System:** `play lofi on YouTube`, `play Drake on Spotify`, `pause music`, `take selfie`, `flashlight on`, `battery`, `wifi settings`, clipboard, calculator, notes & persistent memory, free Wikipedia summaries, plus **on-device AI chat & multi-step goals**
+4. *(Optional)* Switch provider to **PC Ollama** (`http://192.168.x.x:11434`, `qwen3-vl:2b`) if you ever want to offload tasks to your Windows PC over Wi-Fi.
 
 ### 1. Start the App (Manual / Already Downloaded)
 - **macOS / Linux:**

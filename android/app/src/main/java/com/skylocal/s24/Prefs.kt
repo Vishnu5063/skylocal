@@ -5,6 +5,15 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("skylocal_s24", Context.MODE_PRIVATE)
 
+    // "on_device" (no PC needed!) | "ollama" | "openai_compat"
+    var provider: String
+        get() = sp.getString("provider", "on_device") ?: "on_device"
+        set(value) = sp.edit().putString("provider", value).apply()
+
+    var localModelPath: String
+        get() = sp.getString("local_model_path", "") ?: ""
+        set(value) = sp.edit().putString("local_model_path", value.trim()).apply()
+
     var ollamaUrl: String
         get() = sp.getString("ollama_url", "http://192.168.0.100:11434") ?: "http://192.168.0.100:11434"
         set(value) = sp.edit().putString("ollama_url", value.trim().trimEnd('/')).apply()
@@ -12,11 +21,6 @@ class Prefs(context: Context) {
     var model: String
         get() = sp.getString("model", "qwen3-vl:2b") ?: "qwen3-vl:2b"
         set(value) = sp.edit().putString("model", value.trim()).apply()
-
-    // "ollama" or "openai_compat"
-    var provider: String
-        get() = sp.getString("provider", "ollama") ?: "ollama"
-        set(value) = sp.edit().putString("provider", value).apply()
 
     var apiKey: String
         get() = sp.getString("api_key", "") ?: ""
