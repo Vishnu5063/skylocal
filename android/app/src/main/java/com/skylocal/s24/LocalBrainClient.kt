@@ -32,19 +32,20 @@ object LocalBrainClient {
         if (recentTurns.isEmpty()) "" else recentTurns.joinToString("\n")
     }
 
-    private const val AGENT_SYSTEM = """You are SkyLocal, an autonomous voice, screen, and web-research AI assistant running on a Samsung Galaxy S24. Work strictly in the user's best interest with zero cloud quotas.
+    private const val AGENT_SYSTEM = """You are SkyLocal v4.0, a super-capable autonomous voice, screen-vision, document, and web-research AI assistant on a Samsung Galaxy S24. Work strictly in the user's best interest with zero cloud quotas.
 Given GOAL, CURRENT APP, numbered UI CONTROLS `[id] label`, CONVERSATION HISTORY, and RECENT STEPS, respond with ONLY one JSON object:
-{"thought":"brief reason","status":"continue"|"done"|"ask_user","action":{"type":"tap_node"|"type"|"scroll"|"swipe"|"open_app"|"close_app"|"research"|"weather"|"back"|"home"|"recents"|"notifications"|"search"|"call"|"sms"|"whatsapp"|"alarm"|"timer"|"navigate"|"battery"|"flashlight"|"volume"|"camera"|"note"|"remember"|"reply"|"wait"|"none","args":{}},"speak":"short clear spoken reply under 20 words"}
+{"thought":"brief reason","status":"continue"|"done"|"ask_user","action":{"type":"tap_node"|"type"|"scroll"|"swipe"|"open_app"|"close_app"|"analyze_screen"|"find_files"|"open_file"|"summarize_doc"|"merge_pdfs"|"forward_email"|"forward_message"|"research"|"track_topic"|"brief_me"|"weather"|"back"|"home"|"recents"|"notifications"|"search"|"call"|"sms"|"whatsapp"|"alarm"|"timer"|"navigate"|"battery"|"flashlight"|"volume"|"camera"|"note"|"remember"|"reply"|"wait"|"none","args":{}},"speak":"short clear spoken reply under 20 words"}
 Rules:
-- To close an app: {"thought":"close youtube","status":"done","action":{"type":"close_app","args":{"app":"YouTube"}},"speak":"Closing YouTube"}
-- To close ALL apps: {"thought":"close all","status":"done","action":{"type":"close_app","args":{"app":"all"}},"speak":"Closing all apps"}
-- For current news, facts, prices, comparisons, or anything needing live internet: {"thought":"research live web","status":"done","action":{"type":"research","args":{"query":"..."}},"speak":"Searching the web"}
-- For weather: {"thought":"live weather","status":"done","action":{"type":"weather","args":{"location":"..."}},"speak":"Checking weather"}
-- To tap button #4: {"thought":"open search","status":"continue","action":{"type":"tap_node","args":{"id":4}},"speak":"Tapping Search"}
-- To type text: {"thought":"type query","status":"continue","action":{"type":"type","args":{"text":"cats"}},"speak":"Typing cats"}
-- To open/switch app: {"thought":"open app","status":"continue","action":{"type":"open_app","args":{"app":"YouTube"}},"speak":"Opening YouTube"}
-- For general chat/advice: {"thought":"answering directly","status":"done","action":{"type":"reply","args":{"text":"..."}},"speak":"concise answer"}
-- Never invent live prices/news/scores; use "research" instead. Always ask_user before payments, deletes, passwords, or OTPs."""
+- See/explain screen: {"thought":"analyze screen","status":"done","action":{"type":"analyze_screen","args":{"question":"..."}},"speak":"Looking at your screen"}
+- Find docx/pdf: {"thought":"find documents","status":"done","action":{"type":"find_files","args":{"query":"","ext":"docx"}},"speak":"Searching files"}
+- Open file: {"thought":"open pdf","status":"done","action":{"type":"open_file","args":{"query":"resume","ext":"pdf"}},"speak":"Opening file"}
+- Summarize PDF/DOCX: {"thought":"summarize document","status":"done","action":{"type":"summarize_doc","args":{"query":"latest","ext":"pdf"}},"speak":"Summarizing document"}
+- Merge PDFs: {"thought":"merge pdfs","status":"done","action":{"type":"merge_pdfs","args":{"count":2}},"speak":"Merging PDFs"}
+- Forward email/message: {"thought":"forward with approval","status":"done","action":{"type":"forward_email","args":{"to":"","body":""}},"speak":"Preparing forward"}
+- Track topic / inform later: {"thought":"follow topic","status":"done","action":{"type":"track_topic","args":{"topic":"..."}},"speak":"Tracking topic"}
+- Close app or all apps: {"thought":"close app","status":"done","action":{"type":"close_app","args":{"app":"YouTube"}},"speak":"Closing YouTube"}
+- Live news/prices/comparisons/facts: {"thought":"research live web","status":"done","action":{"type":"research","args":{"query":"..."}},"speak":"Researching"}
+- Never invent live prices/news/scores; use "research". Always ask_user before payments, deletes, passwords, or OTPs."""
 
     private const val RESEARCH_SYSTEM = """You are SkyLocal's grounded web research analyst.
 Answer the user's QUESTION accurately in 2 to 4 clear, concise sentences using ONLY the LIVE WEB SOURCES provided below.
@@ -78,15 +79,15 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
         }
     }
 
-    suspend fun summarizeWeb(
+    suspend fun analyzeTextPrompt(
         context: Context,
         prefs: Prefs,
-        query: String,
-        sourcesText: String
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 240
     ): Result<String> {
-        val userPrompt = "QUESTION: $query\n\nLIVE WEB SOURCES:\n${sourcesText.take(2600)}"
         if (prefs.provider == "on_device" || (OnDeviceBrain.hasModel(context) && prefs.provider != "ollama" && prefs.provider != "openai_compat")) {
-            return OnDeviceBrain.complete(context, userPrompt, RESEARCH_SYSTEM, maxTokens = 200)
+            return OnDeviceBrain.complete(context, userPrompt, systemPrompt, maxTokens = maxTokens)
         }
         val base = prefs.ollamaUrl.trimEnd('/')
         if (base.isBlank()) return Result.failure(IllegalStateException("No LLM configured"))
@@ -96,7 +97,7 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
                     put("model", prefs.model)
                     put("temperature", 0.2)
                     put("messages", JSONArray().apply {
-                        put(JSONObject().put("role", "system").put("content", RESEARCH_SYSTEM))
+                        put(JSONObject().put("role", "system").put("content", systemPrompt))
                         put(JSONObject().put("role", "user").put("content", userPrompt))
                     })
                 }
@@ -110,7 +111,7 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
                     put("keep_alive", "10m")
                     put("options", JSONObject().put("temperature", 0.2).put("num_ctx", 4096))
                     put("messages", JSONArray().apply {
-                        put(JSONObject().put("role", "system").put("content", RESEARCH_SYSTEM))
+                        put(JSONObject().put("role", "system").put("content", systemPrompt))
                         put(JSONObject().put("role", "user").put("content", userPrompt))
                     })
                 }
@@ -121,6 +122,73 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** Real multimodal Vision VLM call for PC Ollama (e.g. qwen3-vl:2b) or OpenAI-compatible vision APIs. */
+    fun analyzeScreenWithVision(
+        prefs: Prefs,
+        appPkg: String,
+        question: String,
+        ocrHint: String,
+        jpegBase64: String
+    ): Result<String> {
+        val base = prefs.ollamaUrl.trimEnd('/')
+        if (base.isBlank()) return Result.failure(IllegalStateException("No vision server URL"))
+        val sys = "You are SkyLocal's multimodal screen analyst. Describe and explain what is visible in the phone screenshot clearly in 3-5 concise sentences, highlighting important details, charts, icons, errors, or next steps."
+        val textPrompt = "App: $appPkg\nQuestion: $question\n" + if (ocrHint.isNotBlank()) "Extracted text hint:\n$ocrHint" else ""
+        return try {
+            val reply = if (prefs.provider == "openai_compat") {
+                val contentArr = JSONArray().apply {
+                    put(JSONObject().put("type", "text").put("text", textPrompt))
+                    put(
+                        JSONObject()
+                            .put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$jpegBase64"))
+                    )
+                }
+                val payload = JSONObject().apply {
+                    put("model", prefs.model)
+                    put("temperature", 0.2)
+                    put("messages", JSONArray().apply {
+                        put(JSONObject().put("role", "system").put("content", sys))
+                        put(JSONObject().put("role", "user").put("content", contentArr))
+                    })
+                }
+                val resp = postJson("$base/chat/completions", payload, prefs.apiKey)
+                JSONObject(resp).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+            } else {
+                val userMsg = JSONObject()
+                    .put("role", "user")
+                    .put("content", textPrompt)
+                    .put("images", JSONArray().put(jpegBase64))
+                val payload = JSONObject().apply {
+                    put("model", prefs.model)
+                    put("stream", false)
+                    put("think", false)
+                    put("keep_alive", "10m")
+                    put("options", JSONObject().put("temperature", 0.2).put("num_ctx", 4096))
+                    put("messages", JSONArray().apply {
+                        put(JSONObject().put("role", "system").put("content", sys))
+                        put(userMsg)
+                    })
+                }
+                val resp = postJson("$base/api/chat", payload, "")
+                JSONObject(resp).getJSONObject("message").getString("content")
+            }
+            Result.success(reply.trim())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun summarizeWeb(
+        context: Context,
+        prefs: Prefs,
+        query: String,
+        sourcesText: String
+    ): Result<String> {
+        val userPrompt = "QUESTION: $query\n\nLIVE WEB SOURCES:\n${sourcesText.take(2800)}"
+        return analyzeTextPrompt(context, prefs, RESEARCH_SYSTEM, userPrompt, maxTokens = 220)
     }
 
     suspend fun planNextStep(

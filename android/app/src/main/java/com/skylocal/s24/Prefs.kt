@@ -42,4 +42,12 @@ class Prefs(context: Context) {
     var wakeWordOnly: Boolean
         get() = sp.getBoolean("wake_word_only", false)
         set(value) = sp.edit().putBoolean("wake_word_only", value).apply()
+
+    var visionEnabled: Boolean
+        get() = sp.getBoolean("vision_enabled", true)
+        set(value) = sp.edit().putBoolean("vision_enabled", value).apply()
+
+    var researchAlertsEnabled: Boolean
+        get() = sp.getBoolean("research_alerts_enabled", true)
+        set(value) = sp.edit().putBoolean("research_alerts_enabled", value).apply()
 }

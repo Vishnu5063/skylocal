@@ -234,17 +234,19 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
 
         val live = makeChipButton("Live", "#4B8DF8", "#FFFFFF") { toggleLiveMode() }
         liveBtn = live
+        val seeBtn = makeChipButton("See", "#242B35", "#EAF2FF") { handleCommand("analyze screen") }
         val somBtn = makeChipButton("#", "#242B35", "#EAF2FF") { handleCommand("show numbers") }
         val typeBtn = makeChipButton("Type", "#242B35", "#EAF2FF") { toggleInputRow() }
         val stopBtn = makeChipButton("Stop", "#3D1F22", "#FF8A8A") { stopAll() }
 
-        bar.addView(live, lpWrap(marginEnd = 6))
-        bar.addView(somBtn, lpWrap(marginEnd = 6))
-        bar.addView(typeBtn, lpWrap(marginEnd = 6))
+        bar.addView(live, lpWrap(marginEnd = 5))
+        bar.addView(seeBtn, lpWrap(marginEnd = 5))
+        bar.addView(somBtn, lpWrap(marginEnd = 5))
+        bar.addView(typeBtn, lpWrap(marginEnd = 5))
         bar.addView(stopBtn, lpWrap())
 
         val status = TextView(this).apply {
-            text = "SkyLocal v3.0 ready  •  drag to move"
+            text = "SkyLocal v4.0 ready  •  drag to move"
             setTextColor(Color.parseColor("#A5B0BF"))
             textSize = 11f
             setPadding(dp(4), dp(4), dp(4), 0)
@@ -643,6 +645,52 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
+        if (out.analyzeScreenQuestion != null) {
+            runAnalyzeScreenTask(out.analyzeScreenQuestion)
+            return
+        }
+
+        if (out.trackTopic != null) {
+            runTrackTopicTask(out.trackTopic)
+            return
+        }
+
+        if (out.untrackTopic != null) {
+            val removed = engine.memory.removeTopic(out.untrackTopic)
+            setStatus(if (removed) "Stopped tracking '${out.untrackTopic}'." else "Topic '${out.untrackTopic}' not found.", true)
+            return
+        }
+
+        if (out.checkBriefings) {
+            runCheckBriefingsTask()
+            return
+        }
+
+        if (out.mergePdfsCount > 0) {
+            runMergeLatestPdfsTask(out.mergePdfsCount)
+            return
+        }
+
+        if (out.summarizeDocQuery != null) {
+            runSummarizeDocTask(out.summarizeDocQuery, out.summarizeDocExts)
+            return
+        }
+
+        if (out.findFileQuery != null) {
+            runFindFilesTask(out.findFileQuery, out.findFileExts)
+            return
+        }
+
+        if (out.openDocQuery != null) {
+            runOpenDocTask(out.openDocQuery, out.openDocExts)
+            return
+        }
+
+        if (out.forwardTrigger) {
+            runForwardTask(out.forwardEmailTo, out.forwardMsgTo, out.forwardBody)
+            return
+        }
+
         if (out.weatherQuery != null) {
             runWeatherTask(out.weatherQuery)
             return
@@ -660,6 +708,216 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
 
         LocalBrainClient.recordTurn(cmd, out.message)
         setStatus(out.message, speakIt = true)
+    }
+
+    private fun runAnalyzeScreenTask(question: String) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            setStatus("Seeing & analyzing screen…")
+            val svc = SkyAccessibilityService.instance
+            // Temporarily hide our floating bar so screenshots capture clean underlying app pixels!
+            mainHandler.post { pillView?.visibility = View.INVISIBLE }
+            delay(140)
+            val result = withContext(Dispatchers.IO) {
+                ScreenVision.captureAndAnalyze(this@FloatingOverlayService, svc, prefs, question)
+            }
+            mainHandler.post { pillView?.visibility = View.VISIBLE }
+
+            val modeTag = when {
+                result.usedVisionModel -> "Vision AI"
+                result.usedOcr -> "OCR + Local AI"
+                else -> "UI Text"
+            }
+            LocalBrainClient.recordTurn(question, result.explanation.take(140))
+            showAnswerCard("Screen Analysis  •  $modeTag", result.explanation, null)
+            setStatus("Analyzed screen ($modeTag)", speakIt = false)
+            speakReply(result.explanation.take(210))
+        }
+    }
+
+    private fun runFindFilesTask(query: String, exts: Set<String>) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            setStatus("Scanning phone for files…")
+            val list = withContext(Dispatchers.IO) {
+                DocumentTools.findFiles(this@FloatingOverlayService, query, exts)
+            }
+            if (list.isEmpty()) {
+                val hint = if (!DocumentTools.hasAllFilesAccess()) " Allow All Files Access in SkyLocal app." else ""
+                setStatus("No matching files found.$hint", true)
+                return@launch
+            }
+            val body = list.take(10).mapIndexed { i, d -> "${i + 1}. ${d.name} (${d.sizeKb} KB)" }.joinToString("\n") +
+                "\n\nSay 'open it', 'summarize latest pdf', or 'merge 2 pdfs'."
+            showAnswerCard("Found ${list.size} file(s)", body, null)
+            setStatus("Found ${list.size} file(s) — say 'open it'", speakIt = false)
+            speakReply("Found ${list.size} files. Latest is ${list.first().name}.")
+        }
+    }
+
+    private fun runOpenDocTask(query: String, exts: Set<String>) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            val target = if (query == "__last__") {
+                DocumentTools.lastDoc
+            } else {
+                withContext(Dispatchers.IO) { DocumentTools.findFiles(this@FloatingOverlayService, query, exts).firstOrNull() }
+            }
+            if (target == null) {
+                setStatus("No matching document found. Check All Files Access.", true)
+                return@launch
+            }
+            val msg = DocumentTools.openDoc(this@FloatingOverlayService, target)
+            LocalBrainClient.recordTurn("open doc", msg)
+            setStatus(msg, true)
+        }
+    }
+
+    private fun runSummarizeDocTask(query: String, exts: Set<String>) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            setStatus("Finding document to summarize…")
+            val target = withContext(Dispatchers.IO) {
+                if (query.isBlank() && DocumentTools.lastDoc != null && (exts.isEmpty() || DocumentTools.lastDoc!!.ext in exts)) {
+                    DocumentTools.lastDoc
+                } else {
+                    DocumentTools.findFiles(this@FloatingOverlayService, query, exts).firstOrNull()
+                }
+            }
+            if (target == null) {
+                setStatus("Document not found. Open SkyLocal → Summarize PDF / DOCX or allow All Files Access.", true)
+                return@launch
+            }
+            setStatus("Reading & summarizing ${target.name}…")
+            val res = DocumentTools.summarizeDocument(this@FloatingOverlayService, prefs, target.name, target.uri)
+            res.onSuccess { r ->
+                val tag = (if (r.usedAi) "AI Summary" else "Key Excerpts") + (if (r.usedOcr) " + OCR" else "")
+                showAnswerCard("${r.name.take(34)}  •  $tag", r.summary, null)
+                setStatus("Summarized ${r.name}", speakIt = false)
+                speakReply(r.summary.take(210))
+                LocalBrainClient.recordTurn("summarize ${r.name}", r.summary.take(120))
+            }.onFailure { err ->
+                setStatus(err.message ?: "Summary failed.", true)
+            }
+        }
+    }
+
+    private fun runMergeLatestPdfsTask(count: Int) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            setStatus("Finding latest $count PDFs to merge…")
+            val pdfs = withContext(Dispatchers.IO) {
+                DocumentTools.findFiles(this@FloatingOverlayService, "", setOf("pdf")).take(count)
+            }
+            if (pdfs.size < 2) {
+                setStatus("Need at least 2 PDFs found. Open SkyLocal → Merge 2+ PDFs picker!", true)
+                return@launch
+            }
+            setStatus("Merging ${pdfs.size} PDFs…")
+            val res = DocumentTools.mergePdfs(this@FloatingOverlayService, pdfs.map { it.uri })
+            res.onSuccess { merged ->
+                val names = pdfs.joinToString(" + ") { it.name }
+                showAnswerCard("Merged PDF Ready", "Combined: $names\n\nSaved: ${merged.path}\n(${merged.sizeKb} KB)\n\nSay 'open it' or 'forward this'.", null)
+                setStatus("Merged into ${merged.name}!", speakIt = false)
+                speakReply("Merged ${pdfs.size} PDFs into ${merged.name}. Say open it or forward this.")
+            }.onFailure { err ->
+                setStatus(err.message ?: "Merge failed.", true)
+            }
+        }
+    }
+
+    private fun runForwardTask(emailTo: String?, msgTo: String?, explicitBody: String?) {
+        val lastFile = DocumentTools.lastDoc
+        val screenBody = ScreenVision.lastScreenText.ifBlank { SkyAccessibilityService.instance?.readAllScreenText(1800).orEmpty() }
+        val payloadText = explicitBody?.ifBlank { null } ?: screenBody.take(1500)
+
+        if (lastFile == null && payloadText.isBlank()) {
+            setStatus("Nothing to forward yet — open a message/PDF or say 'analyze screen' first.", true)
+            return
+        }
+
+        val targetDesc = emailTo ?: msgTo ?: "Share Sheet"
+        val preview = if (lastFile != null) "Attach ${lastFile.name}" else "Text (${payloadText.length} chars)"
+        showApproval("Forward to $targetDesc?", "Confirm before opening Mail/Share • $preview") {
+            val res = when {
+                !emailTo.isNullOrBlank() && lastFile != null ->
+                    DocumentTools.shareOrEmailDoc(this, lastFile, emailTo = emailTo, subject = lastFile.name, body = payloadText.ifBlank { "Shared via SkyLocal." })
+                !emailTo.isNullOrBlank() -> try {
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(emailTo)}")).apply {
+                        putExtra(Intent.EXTRA_SUBJECT, "Forwarded via SkyLocal")
+                        putExtra(Intent.EXTRA_TEXT, payloadText)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
+                    "Opened email draft to $emailTo"
+                } catch (e: Exception) {
+                    "Email app error: ${e.message}"
+                }
+                !msgTo.isNullOrBlank() && lastFile == null -> {
+                    val num = PhoneTools.findContactNumber(this, msgTo)?.second ?: ""
+                    if (num.isNotBlank()) PhoneTools.sendSmsIntent(this, num, payloadText)
+                    else PhoneTools.sendWhatsAppIntent(this, payloadText)
+                }
+                lastFile != null -> DocumentTools.shareOrEmailDoc(this, lastFile, body = payloadText.ifBlank { null })
+                else -> try {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, payloadText)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(Intent.createChooser(share, "Forward via…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    "Opened share sheet."
+                } catch (e: Exception) {
+                    "Share error: ${e.message}"
+                }
+            }
+            setStatus(res, true)
+        }
+    }
+
+    private fun runTrackTopicTask(topic: String) {
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            engine.memory.addTopic(topic)
+            ResearchBriefingWorker.schedule(this@FloatingOverlayService)
+            setStatus("Tracking '$topic' — fetching first briefing…")
+            val res = withContext(Dispatchers.IO) {
+                WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, "latest news $topic", false)
+            }
+            if (res.sources.isNotEmpty()) {
+                engine.memory.saveDigest(topic, res.summary)
+                showAnswerCard("Tracking: $topic", res.summary, res.sources.first().url)
+                speakReply("Now tracking $topic. ${res.summary.take(150)}")
+            } else {
+                setStatus("Now tracking '$topic' (alerts every 6 hours).", true)
+            }
+        }
+    }
+
+    private fun runCheckBriefingsTask() {
+        val topics = engine.memory.getTopics()
+        if (topics.isEmpty()) {
+            setStatus("No tracked topics yet. Say 'follow AI news'.", true)
+            return
+        }
+        agentJob?.cancel()
+        agentJob = scope.launch {
+            setStatus("Updating ${topics.size} briefing topic(s)…")
+            val parts = mutableListOf<String>()
+            for (t in topics.take(3)) {
+                val res = withContext(Dispatchers.IO) {
+                    WebResearch.researchAndSummarize(this@FloatingOverlayService, prefs, "latest updates $t", false)
+                }
+                if (res.sources.isNotEmpty()) {
+                    engine.memory.saveDigest(t, res.summary)
+                    parts.add("• $t: ${res.summary.take(210)}")
+                }
+            }
+            val msg = if (parts.isNotEmpty()) parts.joinToString("\n\n") else "No fresh updates reachable right now."
+            showAnswerCard("Your Research Briefing", msg, null)
+            setStatus("Briefing updated!", false)
+            speakReply(msg.take(210))
+        }
     }
 
     private fun runCloseAppTask(label: String?, pkg: String?, closeAll: Boolean) {
@@ -853,6 +1111,51 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                             val resolved = engine.resolveInstalledApp(app)
                             runCloseAppTask(resolved?.first ?: app, resolved?.second, closeAll = false)
                         }
+                        return@launch
+                    }
+                    "analyze_screen" -> {
+                        val q = dec.args.optString("question", goal)
+                        runAnalyzeScreenTask(q)
+                        return@launch
+                    }
+                    "find_files" -> {
+                        val q = dec.args.optString("query", "")
+                        val ext = dec.args.optString("ext", "").trim().lowercase(Locale.US)
+                        val exts = if (ext.isNotBlank()) setOf(ext) else setOf("pdf", "docx", "doc", "xlsx", "pptx", "txt")
+                        runFindFilesTask(q, exts)
+                        return@launch
+                    }
+                    "open_file" -> {
+                        val q = dec.args.optString("query", "")
+                        val ext = dec.args.optString("ext", "").trim().lowercase(Locale.US)
+                        runOpenDocTask(q, if (ext.isNotBlank()) setOf(ext) else emptySet())
+                        return@launch
+                    }
+                    "summarize_doc" -> {
+                        val q = dec.args.optString("query", "")
+                        val ext = dec.args.optString("ext", "").trim().lowercase(Locale.US)
+                        runSummarizeDocTask(if (q == "latest") "" else q, if (ext.isNotBlank()) setOf(ext) else setOf("pdf", "docx", "txt"))
+                        return@launch
+                    }
+                    "merge_pdfs" -> {
+                        val cnt = dec.args.optInt("count", 2).coerceIn(2, 10)
+                        runMergeLatestPdfsTask(cnt)
+                        return@launch
+                    }
+                    "forward_email" -> {
+                        runForwardTask(dec.args.optString("to", "").ifBlank { null }, null, dec.args.optString("body", "").ifBlank { null })
+                        return@launch
+                    }
+                    "forward_message" -> {
+                        runForwardTask(null, dec.args.optString("to", "").ifBlank { null }, dec.args.optString("body", "").ifBlank { null })
+                        return@launch
+                    }
+                    "track_topic" -> {
+                        runTrackTopicTask(dec.args.optString("topic", goal))
+                        return@launch
+                    }
+                    "brief_me" -> {
+                        runCheckBriefingsTask()
                         return@launch
                     }
                     "tap_node" -> {

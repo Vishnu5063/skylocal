@@ -2,12 +2,16 @@ package com.skylocal.s24
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 data class UiNode(
     val id: Int,
@@ -315,5 +319,67 @@ class SkyAccessibilityService : AccessibilityService() {
             return hasCloseAll(root)
         }
         return false
+    }
+
+    /** Extract visible reading-order text across the screen while redacting password fields. */
+    fun readAllScreenText(maxChars: Int = 4000): String {
+        val root = rootInActiveWindow ?: return ""
+        val seen = LinkedHashSet<String>()
+        var total = 0
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || total >= maxChars) return
+            if (node.isVisibleToUser && !node.isPassword) {
+                val txt = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val line = when {
+                    txt.length >= 2 -> txt
+                    desc.length >= 2 -> desc
+                    else -> ""
+                }
+                if (line.isNotEmpty() && seen.add(line)) {
+                    total += line.length + 1
+                }
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))
+            }
+        }
+        walk(root)
+        return seen.joinToString("\n").take(maxChars)
+    }
+
+    /** Capture live screen pixels on Android 11+ with zero MediaProjection permission popup. */
+    suspend fun captureScreenBitmap(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val hb = screenshot.hardwareBuffer
+                            val bmp = try {
+                                val wrapped = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                                val soft = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                                wrapped?.recycle()
+                                soft
+                            } catch (_: Throwable) {
+                                null
+                            } finally {
+                                hb.close()
+                            }
+                            if (cont.isActive) cont.resume(bmp)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                )
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
     }
 }

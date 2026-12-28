@@ -27,6 +27,33 @@ class LocalMemory(context: Context) {
 
     fun clearNotes() = saveList("notes", emptyList())
 
+    fun addTopic(topic: String) {
+        val clean = topic.trim()
+        if (clean.isEmpty()) return
+        val list = getTopics().filterNot { it.equals(clean, ignoreCase = true) }.toMutableList()
+        list.add(0, clean)
+        saveList("topics", list.take(20))
+    }
+
+    fun removeTopic(topic: String): Boolean {
+        val list = getTopics()
+        val next = list.filterNot { it.contains(topic.trim(), ignoreCase = true) }
+        if (next.size == list.size) return false
+        saveList("topics", next)
+        return true
+    }
+
+    fun getTopics(): List<String> = readList("topics")
+
+    fun saveDigest(topic: String, summary: String) {
+        val stamp = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US).format(java.util.Date())
+        val list = getLatestDigests().filterNot { it.startsWith("$topic |", ignoreCase = true) }.toMutableList()
+        list.add(0, "$topic | $stamp\n${summary.take(320)}")
+        saveList("digests", list.take(20))
+    }
+
+    fun getLatestDigests(): List<String> = readList("digests")
+
     private fun readList(key: String): List<String> {
         val raw = sp.getString(key, "[]") ?: "[]"
         return try {

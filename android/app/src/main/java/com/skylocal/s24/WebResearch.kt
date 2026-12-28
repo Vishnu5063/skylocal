@@ -2,8 +2,11 @@ package com.skylocal.s24
 
 import android.text.Html
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -24,8 +27,9 @@ data class ResearchResult(
 
 /**
  * Zero-API-key live internet research engine running directly on the Android device.
- * Combines DuckDuckGo Lite search, Wikipedia REST/Search, optional top-page excerpt reading,
- * and wttr.in live weather — synthesized by on-device llama.cpp when available.
+ * Combines Google News India RSS, DuckDuckGo Lite search, Instant Answer JSON,
+ * Wikipedia Search, optional top-3 page excerpt reading, and wttr.in weather —
+ * synthesized by on-device llama.cpp (or optional remote model) when available.
  */
 object WebResearch {
 
@@ -44,8 +48,74 @@ object WebResearch {
         }
     }
 
+    /** Fresh Google News RSS (India English edition) for breaking news, topic tracking & updates. */
+    fun fetchNewsRss(query: String, maxItems: Int = 4): List<WebSource> {
+        val out = mutableListOf<WebSource>()
+        try {
+            val q = URLEncoder.encode(query, "UTF-8")
+            val xml = httpGet(
+                "https://news.google.com/rss/search?q=$q&hl=en-IN&gl=IN&ceid=IN:en",
+                timeoutMs = 5500,
+                maxBytes = 120_000
+            ) ?: return emptyList()
+            val factory = XmlPullParserFactory.newInstance()
+            val parser = factory.newPullParser()
+            parser.setInput(StringReader(xml))
+            var event = parser.eventType
+            var inItem = false
+            var title = ""
+            var link = ""
+            var pubDate = ""
+            var sourceName = ""
+            var curTag = ""
+            while (event != XmlPullParser.END_DOCUMENT && out.size < maxItems) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        curTag = parser.name.lowercase()
+                        if (curTag == "item") {
+                            inItem = true; title = ""; link = ""; pubDate = ""; sourceName = ""
+                        }
+                    }
+                    XmlPullParser.TEXT -> if (inItem) {
+                        when (curTag) {
+                            "title" -> title += parser.text
+                            "link" -> link += parser.text
+                            "pubdate" -> pubDate += parser.text
+                            "source" -> sourceName += parser.text
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (parser.name.equals("item", ignoreCase = true) && inItem) {
+                            val ct = cleanHtml(title)
+                            val cl = link.trim()
+                            if (ct.isNotBlank() && cl.startsWith("http")) {
+                                val meta = listOfNotNull(
+                                    sourceName.trim().takeIf { it.isNotEmpty() },
+                                    pubDate.trim().take(16).takeIf { it.isNotEmpty() }
+                                ).joinToString(" • ")
+                                out.add(WebSource(ct.take(120), cl, if (meta.isNotEmpty()) "$ct ($meta)" else ct))
+                            }
+                            inItem = false
+                        }
+                        curTag = ""
+                    }
+                }
+                event = parser.next()
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
     fun searchWeb(query: String, maxResults: Int = 5): List<WebSource> {
         val out = mutableListOf<WebSource>()
+        val low = query.lowercase()
+        val wantsNews = low.contains("news") || low.contains("latest") || low.contains("update") || low.contains("today")
+
+        // 0) News RSS first when asking for latest news / updates
+        if (wantsNews) {
+            out.addAll(fetchNewsRss(query, maxItems = 3))
+        }
+
         // 1) Primary: DuckDuckGo Lite (fast, clean HTML, zero key)
         try {
             val form = "q=" + URLEncoder.encode(query, "UTF-8")
@@ -72,7 +142,9 @@ object WebResearch {
                     val title = cleanHtml(match.groupValues[2])
                     val snip = snips.getOrNull(idx).orEmpty()
                     if (url.startsWith("http") && title.isNotBlank() && !url.contains("duckduckgo.com/y.js")) {
-                        out.add(WebSource(title = title.take(110), url = url, snippet = snip.take(320)))
+                        if (out.none { it.url == url }) {
+                            out.add(WebSource(title = title.take(110), url = url, snippet = snip.take(320)))
+                        }
                     }
                 }
             }
@@ -95,7 +167,7 @@ object WebResearch {
             } catch (_: Exception) {}
         }
 
-        // 3) Supplement: Wikipedia concise summary / search
+        // 3) Supplement: Wikipedia Search
         if (out.isEmpty()) {
             val wiki = fetchWikipediaSearch(query)
             if (wiki != null) out.add(wiki)
@@ -109,11 +181,11 @@ object WebResearch {
         query: String,
         deepRead: Boolean = false
     ): ResearchResult {
-        val sources = searchWeb(query, maxResults = 5).toMutableList()
+        val sources = searchWeb(query, maxResults = 6).toMutableList()
         if (deepRead && sources.isNotEmpty()) {
-            for (i in 0 until minOf(2, sources.size)) {
+            for (i in 0 until minOf(3, sources.size)) {
                 val src = sources[i]
-                if (!src.url.endsWith(".pdf", ignoreCase = true)) {
+                if (!src.url.endsWith(".pdf", ignoreCase = true) && !src.url.contains("news.google.com/rss/articles")) {
                     val excerpt = fetchPageExcerpt(src.url, 1100)
                     if (excerpt.isNotBlank()) {
                         sources[i] = src.copy(excerpt = excerpt)
@@ -124,18 +196,17 @@ object WebResearch {
         if (sources.isEmpty()) {
             return ResearchResult(
                 query = query,
-                summary = "Couldn't reach live search results right now. Check Wi-Fi/mobile data or tap Open in Browser.",
+                summary = "Couldn't reach live search results right now. Check Wi-Fi/mobile data or tap Open Source.",
                 sources = emptyList(),
                 usedAi = false
             )
         }
 
-        // Synthesize with on-device LLM (or optional PC Ollama) when available
         val contextPack = buildString {
             sources.forEachIndexed { idx, s ->
                 append("[${idx + 1}] ${s.title}\n")
                 if (s.snippet.isNotBlank()) append("Snippet: ${s.snippet}\n")
-                if (s.excerpt.isNotBlank()) append("Page: ${s.excerpt.take(700)}\n")
+                if (s.excerpt.isNotBlank()) append("Page: ${s.excerpt.take(650)}\n")
             }
         }
 
@@ -150,23 +221,17 @@ object WebResearch {
             )
             val txt = synth.getOrNull()?.trim().orEmpty()
             if (txt.length >= 20) {
-                return ResearchResult(query, txt.take(650), sources, usedAi = true)
+                return ResearchResult(query, txt.take(780), sources, usedAi = true)
             }
         }
 
-        // Clean instant non-LLM fallback so web research always gives useful real answers!
         val fallback = buildString {
-            val lead = sources.first()
-            append(lead.snippet.ifBlank { lead.title })
-            if (sources.size > 1) {
-                val second = sources[1]
-                val s2 = second.snippet.ifBlank { second.title }
-                if (s2.isNotBlank() && s2 != lead.snippet) {
-                    append("\n\n• ").append(s2)
-                }
+            sources.take(3).forEachIndexed { idx, s ->
+                if (idx > 0) append("\n• ") else append("• ")
+                append(s.snippet.ifBlank { s.title })
             }
         }.trim()
-        return ResearchResult(query, fallback.take(550), sources, usedAi = false)
+        return ResearchResult(query, fallback.take(680), sources, usedAi = false)
     }
 
     private fun fetchWikipediaSearch(query: String): WebSource? {

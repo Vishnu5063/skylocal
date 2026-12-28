@@ -20,19 +20,20 @@ Open PowerShell and paste this single line — it downloads SkyLocal, starts Oll
 irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.ps1 | iex
 ```
 
-### Samsung Galaxy S24 & Tab S9 FE (v3.0 Standalone APK — Hands-Free, Close Apps & Live Web Research!)
-Download **`SkyLocal-S24-v3.0.apk`** (~11 MB) directly on your S24 or Tab S9 FE:  
-**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v3.0.apk**
-*(Previous releases in `releases/`: `SkyLocal-S24-v2.0.apk`, `SkyLocal-S24-v1.0.apk`.)*
+### Samsung Galaxy S24 & Tab S9 FE (v4.0 Standalone APK — Screen Vision, PDF/DOCX Studio & Live Research!)
+Download **`SkyLocal-S24-v4.0.apk`** directly on your S24 or Tab S9 FE:  
+**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v4.0.apk**
+*(Previous releases in `releases/`: `v3.0`, `v2.0`, `v1.0`.)*
 1. Install the APK and tap **Download Qwen2.5 3B (1.96 GB — Smartest for S24)**, **1.5B (1.04 GB — Balanced / Fast)**, or **0.5B (468 MB — Ultra Fast / Tab S9 FE)** once — embedded `llama.cpp`, **no PC, no cloud, zero token limits**.
-2. Enable the 3 one-time permissions: **Screen Control (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Allow Floating Bar Over Apps**, and **Allow Mic, Contacts & Alerts**.
-3. Tap **Start Floating Bar** — **`Live ●`** turns on **continuous hands-free listening** automatically (pauses while speaking so it won't hear itself; optional `"Hey Sky"` wake-word switch in Settings):
-   - **Open & Close Apps:** `open YouTube`, `close YouTube`, `close this app`, `close all apps`, `switch to WhatsApp`, `youtube band karo` *(uses Accessibility Recents swipe-up / Samsung One UI "Close all" button)*
-   - **Live Web Research (zero API key):** `research best phone under 30000`, `latest news India`, `price of iPhone 17`, `weather in Hyderabad`, `search ...` *(shows a scrollable Answer Card with Copy + Open Source)*
-   - **Screen UI:** `show numbers` → `tap 4`, `tap Search`, `scroll down`, `again`, `type hello`, `back`, `home`, `screenshot`
-   - **Calls, Messages & Tools:** `call Mom`, `text Rahul on my way`, `whatsapp hello` *(asks confirmation)*, `set alarm 7 am`, `timer 10 min`, `add event Meeting`, `navigate to airport`, `play lofi on YouTube`, `play Drake on Spotify`, `take selfie`, `flashlight on/off`, `battery`, `wifi`, clipboard, calculator, notes & persistent memory
-   - **Emergency Stop:** say `stop` / `ruko` or tap **Stop** on the floating bar.
-4. *(Optional)* Switch provider to **PC Ollama** (`http://192.168.x.x:11434`, `qwen3-vl:2b`) if you ever want to offload to your Windows PC over Wi-Fi.
+2. Enable the one-time permissions: **Screen Control & Vision (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Allow Floating Bar Over Apps**, **Allow Mic, Contacts & Alerts**, and **Allow All Files Access** *(to scan Downloads/Documents/WhatsApp for `.docx` & `.pdf` files automatically)*.
+3. Tap **Start Floating Bar** (`Live ●` listens continuously; tap **`See`** anytime to analyze the live screen):
+   - **Screen Vision & OCR:** `what is on screen`, `analyze screen`, `explain this`, `translate screen`, `copy screen` *(uses `AccessibilityService.takeScreenshot` + bundled ML Kit OCR + UI tree offline; sends real JPEG pixels when linked to a PC/remote vision model like `qwen3-vl:2b`)*
+   - **Documents & PDF Studio (on-device, private):** `find docx`, `find resume pdf`, `open latest pdf`, `summarize latest pdf` *(digital + scanned PDFs via OCR, plus `.docx`)*, `merge 2 pdfs` *(plus 1-tap multi-file picker inside SkyLocal)*, `open it`
+   - **Safe Forwarding (always confirms first):** `forward email to name@gmail.com`, `forward this to Rahul`, `forward this`, or **Email / Forward** inside the app
+   - **Live Research & Topic Briefings:** `research best phone under 30000`, `latest news India` *(Google News `en-IN` RSS + DuckDuckGo + Wikipedia + top-3 page reader)*, `follow AI news`, `brief me`, `my topics`, `stop tracking ...`, `weather in Hyderabad`
+   - **Open & Close Apps, UI & Tools:** `open YouTube`, `close YouTube`, `close this app`, `close all apps`, `show numbers` → `tap 4`, `scroll down`, `again`, `call Mom`, `set alarm 7 am`, `timer 10 min`, `battery`, `flashlight on/off`, clipboard, calculator, notes & memory
+   - **Emergency Stop:** say `stop` / `ruko` or tap **Stop**.
+4. *(Optional)* Switch provider in **5. Voice, Safety & Optional Vision Server** to **PC Ollama** (`qwen3-vl:2b`) or an **OpenAI-Compatible Server** (URL + model + API key) for real multimodal cloud/PC image vision and larger models.
 
 ### 1. Start the App (Manual / Already Downloaded)
 - **macOS / Linux:**

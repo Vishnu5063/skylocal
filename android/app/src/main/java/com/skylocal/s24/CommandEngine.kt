@@ -26,7 +26,22 @@ data class CommandOutcome(
     val closeAllApps: Boolean = false,
     val researchQuery: String? = null,
     val deepResearch: Boolean = false,
-    val weatherQuery: String? = null
+    val weatherQuery: String? = null,
+    val analyzeScreenQuestion: String? = null,
+    val findFileQuery: String? = null,
+    val findFileExts: Set<String> = emptySet(),
+    val openDocQuery: String? = null,
+    val openDocExts: Set<String> = emptySet(),
+    val summarizeDocQuery: String? = null,
+    val summarizeDocExts: Set<String> = emptySet(),
+    val mergePdfsCount: Int = 0,
+    val forwardEmailTo: String? = null,
+    val forwardMsgTo: String? = null,
+    val forwardBody: String? = null,
+    val forwardTrigger: Boolean = false,
+    val trackTopic: String? = null,
+    val untrackTopic: String? = null,
+    val checkBriefings: Boolean = false
 )
 
 class CommandEngine(private val context: Context, private val prefs: Prefs) {
@@ -90,6 +105,134 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
         // Battery
         if (low in setOf("battery", "battery level", "battery status", "charge")) {
             return CommandOutcome(PhoneTools.batterySummary(context))
+        }
+
+        // Screen Vision: see, read, analyze, explain, summarize, or translate what is on screen!
+        if (low in setOf(
+                "what is on screen", "what's on screen", "what is on my screen", "what's on my screen",
+                "analyze screen", "analyse screen", "analyze my screen", "analyse my screen",
+                "explain screen", "explain this screen", "explain this", "read screen", "read my screen",
+                "describe screen", "summarize screen", "summarise screen", "see screen", "scan screen",
+                "screen analysis", "what does this mean"
+            )
+        ) {
+            return CommandOutcome(
+                "Analyzing your screen…",
+                analyzeScreenQuestion = "Explain clearly what is on this screen and highlight important details or actions."
+            )
+        }
+        Regex("^(?:analyze|analyse|explain|read|summarize|summarise|translate|describe)\\s+(?:the\\s+|my\\s+)?(?:screen|page|this)(?:\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val extra = m.groupValues[1].trim()
+                val q = if (low.startsWith("translate")) "Translate and explain the text on this screen clearly. $extra"
+                else if (extra.isNotBlank()) extra
+                else "Analyze and explain clearly what is on this screen."
+                return CommandOutcome("Analyzing your screen…", analyzeScreenQuestion = q)
+            }
+        if (low == "copy screen" || low == "copy screen text") {
+            val txt = ScreenVision.lastScreenText.ifBlank { svc?.readAllScreenText(3000).orEmpty() }
+            return if (txt.isNotBlank()) CommandOutcome(PhoneTools.copyClipboard(context, txt))
+            else CommandOutcome("Say 'analyze screen' first or enable Accessibility.")
+        }
+
+        // Tracked Research Topics & Briefings (background WorkManager alerts!)
+        Regex("^(?:stop tracking|unfollow|remove topic|forget topic)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                return CommandOutcome("Updating topics…", untrackTopic = m.groupValues[1].trim())
+            }
+        Regex("^(?:follow|track|monitor|inform me about|keep me updated on|keep me informed about|daily briefing on|alert me about)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val t = m.groupValues[1].trim()
+                return CommandOutcome("Now tracking '$t'…", trackTopic = t)
+            }
+        if (low in setOf("my topics", "tracked topics", "followed topics", "list topics")) {
+            val topics = memory.getTopics()
+            return CommandOutcome(if (topics.isEmpty()) "No tracked topics yet. Say 'follow AI news'." else "Tracking: ${topics.joinToString(", ")}")
+        }
+        if (low in setOf("brief me", "my briefing", "research briefing", "check updates", "updates", "daily briefing")) {
+            return CommandOutcome("Checking your latest briefings…", checkBriefings = true)
+        }
+
+        // Document & PDF Studio: merge PDFs
+        Regex("^(?:merge|combine|join)\\s+(?:(?:my|the|latest|last)\\s+)?(?:(\\d+)\\s+)?pdfs?$", RegexOption.IGNORE_CASE)
+            .find(low)?.let { m ->
+                val cnt = m.groupValues[1].toIntOrNull()?.coerceIn(2, 10) ?: 2
+                return CommandOutcome("Preparing to merge $cnt PDFs…", mergePdfsCount = cnt)
+            }
+
+        // Document & PDF Studio: summarize PDF / DOCX / latest doc
+        Regex("^(?:summarize|summarise|summary of|read and summarize|explain)\\s+(?:my\\s+|the\\s+)?(?:(.+?)\\s+)?(pdf|docx|doc|document|file)s?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val rawQ = m.groupValues[1].trim().lowercase(Locale.US)
+                val extToken = m.groupValues[2].lowercase(Locale.US)
+                val exts = when (extToken) {
+                    "pdf" -> setOf("pdf")
+                    "docx", "doc" -> setOf("docx", "doc")
+                    else -> setOf("pdf", "docx", "doc", "txt")
+                }
+                val cleanQ = if (rawQ in setOf("latest", "last", "recent", "this", "that", "it", "")) "" else rawQ
+                return CommandOutcome("Summarizing ${if (cleanQ.isBlank()) "latest $extToken" else cleanQ}…", summarizeDocQuery = cleanQ, summarizeDocExts = exts)
+            }
+
+        // Document & PDF Studio: find DOCX / PDF / files
+        Regex("^(?:find|locate|list|show)\\s+(?:my\\s+|all\\s+)?(?:(.+?)\\s+)?(docx|doc|pdf|xlsx|pptx|txt|document|file)s?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val rawQ = m.groupValues[1].trim().lowercase(Locale.US)
+                val extToken = m.groupValues[2].lowercase(Locale.US)
+                val exts = when (extToken) {
+                    "docx", "doc" -> setOf("docx", "doc")
+                    "pdf" -> setOf("pdf")
+                    "xlsx" -> setOf("xlsx")
+                    "pptx" -> setOf("pptx")
+                    "txt" -> setOf("txt")
+                    else -> setOf("pdf", "docx", "doc", "xlsx", "pptx", "txt")
+                }
+                val cleanQ = if (rawQ in setOf("my", "all", "the", "latest", "recent", "file", "files", "")) "" else rawQ
+                return CommandOutcome("Finding ${extToken.uppercase(Locale.US)} files…", findFileQuery = cleanQ, findFileExts = exts)
+            }
+
+        // Document & PDF Studio: open PDF / DOCX / last file
+        if (low in setOf("open it", "open that file", "open merged pdf", "open last file")) {
+            return CommandOutcome("Opening latest document…", openDocQuery = "__last__", openDocExts = emptySet())
+        }
+        Regex("^(?:open|view|show)\\s+(?:my\\s+|the\\s+)?(?:(.+?)\\s+)?(pdf|docx|doc|xlsx|pptx|document)s?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val rawQ = m.groupValues[1].trim().lowercase(Locale.US)
+                val extToken = m.groupValues[2].lowercase(Locale.US)
+                val exts = when (extToken) {
+                    "pdf" -> setOf("pdf")
+                    "docx", "doc" -> setOf("docx", "doc")
+                    "xlsx" -> setOf("xlsx")
+                    "pptx" -> setOf("pptx")
+                    else -> setOf("pdf", "docx", "doc", "xlsx", "pptx", "txt")
+                }
+                val cleanQ = if (rawQ in setOf("latest", "last", "recent", "this", "that", "it", "")) "" else rawQ
+                return CommandOutcome("Opening ${if (cleanQ.isBlank()) "latest $extToken" else cleanQ}…", openDocQuery = cleanQ, openDocExts = exts)
+            }
+
+        // Forwarding emails & messages (ALWAYS asks confirmation via Approval Card!)
+        Regex("^(?:forward|email|mail|send email|send mail|share)\\s+(?:this|it|that|pdf|file|document|screen|message|email|mail)?\\s*(?:to\\s+)?([A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,})(?:\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val addr = m.groupValues[1].trim()
+                val body = m.groupValues[2].trim().ifBlank { null }
+                return CommandOutcome(
+                    message = "Preparing email to $addr…",
+                    forwardEmailTo = addr,
+                    forwardBody = body,
+                    forwardTrigger = true
+                )
+            }
+        Regex("^(?:forward|send)\\s+(?:this\\s+|the\\s+)?(?:message|mail|email|this|it|that|pdf|document|file)\\s+to\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val target = m.groupValues[1].trim()
+                return if (target.contains("@")) {
+                    CommandOutcome("Preparing email to $target…", forwardEmailTo = target, forwardTrigger = true)
+                } else {
+                    CommandOutcome("Preparing forward to $target…", forwardMsgTo = target, forwardTrigger = true)
+                }
+            }
+        if (low in setOf("forward this", "forward message", "forward email", "forward mail", "share this")) {
+            return CommandOutcome("Preparing to forward…", forwardTrigger = true)
         }
 
         // Live Weather (zero-API-key via wttr.in)
