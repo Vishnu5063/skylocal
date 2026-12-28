@@ -22,6 +22,7 @@ from . import __version__
 from .android_bridge import AndroidBridge
 from .computer_agent import ComputerAgent
 from .config import FRONTEND_DIR, MODEL_CATALOG, UPLOADS_DIR, detect_hardware
+from .agent_loop import SkydiveAgentLoop, frame_diff_ratio
 from .context_manager import ContextManager
 from .database import Database
 from .intent_router import route_intent
@@ -48,6 +49,7 @@ context_mgr = ContextManager(db)
 llm = LocalLLMEngine()
 safety = SafetyController()
 agent = ComputerAgent()
+agent_loop = SkydiveAgentLoop()
 android = AndroidBridge()
 voice = VoiceEngine()
 
@@ -89,9 +91,11 @@ hub = ConnectionHub()
 safety.set_broadcaster(hub.broadcast)
 
 _active_timers: dict[str, asyncio.Task[None]] = {}
+_live_watch_task: asyncio.Task[None] | None = None
 _runtime_state: dict[str, Any] = {
     "last_reversible": None,
     "metrics": [],
+    "live_watch": False,
 }
 
 
@@ -221,6 +225,9 @@ async def _execute_action(action_type: str, args: dict[str, Any], device: str = 
             y=args.get("y"),
             region=args.get("region"),
             text=args.get("text", args.get("region", "")),
+            color=args.get("color", "#4B8DF8"),
+            x2=args.get("x2"),
+            y2=args.get("y2"),
         )
         await hub.broadcast({"type": "annotations_updated", "annotations": [a.to_dict() for a in agent.annotations]})
         return {"ok": True, "reply": f"Added on-screen {ann['kind']} ({ann.get('text') or 'highlighted'}).", "data": ann}
@@ -403,6 +410,8 @@ class AnnotationRequest(BaseModel):
     kind: str = "circle"
     x: float | None = None
     y: float | None = None
+    x2: float | None = None
+    y2: float | None = None
     region: str | None = None
     text: str = ""
     color: str = "#4B8DF8"
@@ -627,8 +636,61 @@ async def api_chat(req: ChatRequest) -> dict[str, Any]:
 
 @app.post("/api/stop")
 async def api_stop() -> dict[str, Any]:
+    agent_loop.cancel()
     res = safety.trigger_stop("Emergency Stop")
     await hub.broadcast({"type": "stopped", **res})
+    return res
+
+
+@app.get("/api/agent/status")
+async def api_agent_status() -> dict[str, Any]:
+    return {"agent": agent_loop.state.to_public(), "live_watch": bool(_runtime_state.get("live_watch"))}
+
+
+@app.post("/api/agent/run")
+async def api_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
+    goal = str(payload.get("goal", "")).strip()
+    if not goal:
+        raise HTTPException(status_code=400, detail="Missing goal")
+    settings = db.get_settings()
+    safety.clear_stop()
+    max_steps = int(payload.get("max_steps") or settings.get("max_agent_steps", 12))
+    device = str(payload.get("device", "pc"))
+
+    db.add_message("default", "user", f"[Auto Task] {goal}", source="agent_goal", device=device)
+    await hub.broadcast({"type": "message_created", "message": db.get_messages("default", limit=1)[-1]})
+
+    async def _plan(prompt_text: str, img_b64: str, _hist: list[dict[str, Any]], _steer: list[str]) -> dict[str, Any]:
+        return await llm.plan_step(prompt_text, img_b64, db.get_settings())
+
+    async def _exec(act_type: str, act_args: dict[str, Any]) -> dict[str, Any]:
+        return await _execute_action(act_type, act_args, device=device)
+
+    def _privacy_check() -> str | None:
+        if not db.get_settings().get("exclude_password_managers", True):
+            return None
+        title = agent.active_window_title()
+        return title if is_sensitive_window(title) else None
+
+    st = await agent_loop.start(
+        goal=goal,
+        max_steps=max_steps,
+        capture_fn=lambda: agent.capture_screen(with_som=bool(db.get_settings().get("show_som_badges", True))),
+        plan_fn=_plan,
+        execute_fn=_exec,
+        is_stopped_fn=lambda: safety.stop_requested,
+        broadcast_fn=hub.broadcast,
+        check_privacy_fn=_privacy_check,
+    )
+    return {"ok": True, "agent": st.to_public()}
+
+
+@app.post("/api/agent/steer")
+async def api_agent_steer(payload: dict[str, str]) -> dict[str, Any]:
+    text = (payload.get("text") or "").strip()
+    res = agent_loop.steer(text)
+    if res.get("ok"):
+        await hub.broadcast({"type": "agent_steered", "text": text, "agent": agent_loop.state.to_public()})
     return res
 
 
@@ -653,6 +715,47 @@ async def api_capture_screen(som: bool = Query(default=True)) -> dict[str, Any]:
     return cap
 
 
+async def _live_watch_worker(fps: float = 1.0) -> None:
+    """Change-gated continuous screen watcher (~1 fps, skips unchanged frames to keep 8GB CPUs light)."""
+    interval = max(0.5, min(3.0, 1.0 / max(0.3, fps)))
+    prev_b64: str | None = None
+    try:
+        while _runtime_state.get("live_watch"):
+            settings = db.get_settings()
+            if settings.get("exclude_password_managers", True) and is_sensitive_window(agent.active_window_title()):
+                await asyncio.sleep(interval)
+                continue
+            cap = agent.capture_screen(with_som=False)
+            diff = frame_diff_ratio(prev_b64, cap["image_b64"])
+            if prev_b64 is None or diff >= 0.008:
+                prev_b64 = cap["image_b64"]
+                await hub.broadcast({"type": "screen_updated", "capture": cap, "live_watch": True, "diff": diff})
+            await asyncio.sleep(interval)
+    except asyncio.CancelledError:
+        pass
+    finally:
+        _runtime_state["live_watch"] = False
+        await hub.broadcast({"type": "live_watch_status", "enabled": False})
+
+
+@app.post("/api/screen/watch")
+async def api_screen_watch(payload: dict[str, Any]) -> dict[str, Any]:
+    global _live_watch_task
+    enabled = bool(payload.get("enabled", False))
+    fps = float(payload.get("fps", db.get_settings().get("capture_fps", 1.0)))
+    if enabled:
+        _runtime_state["live_watch"] = True
+        if _live_watch_task is None or _live_watch_task.done():
+            _live_watch_task = asyncio.create_task(_live_watch_worker(fps=fps))
+        await hub.broadcast({"type": "live_watch_status", "enabled": True, "fps": fps})
+    else:
+        _runtime_state["live_watch"] = False
+        if _live_watch_task and not _live_watch_task.done():
+            _live_watch_task.cancel()
+        await hub.broadcast({"type": "live_watch_status", "enabled": False})
+    return {"ok": True, "enabled": bool(_runtime_state["live_watch"])}
+
+
 @app.get("/api/screen/annotations")
 async def api_get_annotations() -> dict[str, Any]:
     return {"annotations": [a.to_dict() for a in agent.annotations]}
@@ -660,7 +763,7 @@ async def api_get_annotations() -> dict[str, Any]:
 
 @app.post("/api/screen/annotations")
 async def api_add_annotation(req: AnnotationRequest) -> dict[str, Any]:
-    ann = agent.add_annotation(req.kind, req.x, req.y, req.region, req.text, req.color)
+    ann = agent.add_annotation(req.kind, req.x, req.y, req.region, req.text, req.color, x2=req.x2, y2=req.y2)
     await hub.broadcast({"type": "annotations_updated", "annotations": [a.to_dict() for a in agent.annotations]})
     return ann
 

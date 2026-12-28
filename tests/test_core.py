@@ -177,3 +177,79 @@ def test_s24_tab_s9_fe_and_repeat_routing():
     assert route_intent("swipe down on tab").args == {"direction": "down", "device": "tab"}
     assert route_intent("tab back").args["device"] == "tab"
 
+
+def test_skydive_agent_loop_steering_and_stall():
+    import asyncio
+    from PIL import Image
+    from backend.agent_loop import SkydiveAgentLoop, frame_diff_ratio, parse_agent_decision
+    from backend.computer_agent import _img_to_b64
+
+    red = _img_to_b64(Image.new("RGB", (64, 64), (220, 40, 40)))
+    blue = _img_to_b64(Image.new("RGB", (64, 64), (40, 80, 220)))
+    assert frame_diff_ratio(red, red) == 0.0
+    assert frame_diff_ratio(red, blue) > 0.1
+
+    dec = parse_agent_decision('```json\n{"thought":"click ok","status":"continue","action":{"type":"click_element","args":{"element_id":2}},"speak":"Clicking OK"}\n```')
+    assert dec["status"] == "continue"
+    assert dec["action"]["args"]["element_id"] == 2
+
+    async def _run_scenarios():
+        loop = SkydiveAgentLoop()
+        seen_prompts: list[str] = []
+        frames = [red, blue, blue]
+        plans = [
+            '{"thought":"click Cedar","status":"continue","action":{"type":"click_element","args":{"element_id":3}},"speak":"Clicking Cedar"}',
+            '{"thought":"saw steering","status":"done","action":{"type":"none","args":{}},"speak":"Picked Pine instead!"}',
+        ]
+        idx = {"n": 0}
+
+        def _cap():
+            i = min(idx["n"], len(frames) - 1)
+            return {"width": 1280, "height": 720, "image_b64": frames[i], "elements": [{"id": 3, "label": "Cedar"}]}
+
+        async def _plan(prompt_text, _img, _hist, _steer):
+            seen_prompts.append(prompt_text)
+            reply = plans[min(idx["n"], len(plans) - 1)]
+            idx["n"] += 1
+            return {"reply": reply, "offline": False}
+
+        async def _exec(act_type, act_args):
+            loop.steer("actually pick Pine")
+            return {"ok": True, "reply": f"did {act_type}"}
+
+        events: list[dict] = []
+
+        async def _bc(ev):
+            events.append(ev)
+
+        await loop.start("Pick supplier", 5, _cap, _plan, _exec, lambda: False, _bc)
+        await loop._task
+        assert loop.state.status == "done"
+        assert any("actually pick Pine" in p for p in seen_prompts)
+
+        # Stall detection: identical frame + identical action twice -> stalled
+        stall_loop = SkydiveAgentLoop()
+
+        async def _same_plan(*_args):
+            return {"reply": '{"thought":"retry","status":"continue","action":{"type":"scroll","args":{"direction":"down"}},"speak":"scroll"}', "offline": False}
+
+        async def _noop_exec(*_args):
+            return {"ok": True, "reply": "ok"}
+
+        await stall_loop.start("Scroll forever", 6, lambda: {"width": 64, "height": 64, "image_b64": red, "elements": []}, _same_plan, _noop_exec, lambda: False, _bc)
+        await stall_loop._task
+        assert stall_loop.state.status == "stalled"
+
+    asyncio.run(_run_scenarios())
+
+    # Arrow annotation + agent status API check
+    client = TestClient(app)
+    ar = client.post("/api/screen/annotations", json={"kind": "arrow", "x": 0.2, "y": 0.2, "x2": 0.7, "y2": 0.6, "color": "#2ea075"})
+    assert ar.status_code == 200
+    assert ar.json()["x2"] == 0.7
+    client.delete("/api/screen/annotations")
+    st = client.get("/api/agent/status")
+    assert st.status_code == 200
+    assert "agent" in st.json()
+
+

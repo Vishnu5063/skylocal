@@ -6,13 +6,45 @@ const QUICK_PROMPTS = [
   "search best local AI models 2026",
   "calc 18% of 2450",
   "remember I prefer dark mode",
-  "note Check phone wireless ADB later",
-  "task Review supplier quotes",
+  "s24 screen",
+  "tab screen",
 ];
 
 export function renderAssistantView(root, ctx) {
-  const { state, sendMessage, decideApproval, voiceCtrl, apiFetch, toast, escapeHtml, renderMarkdown, navigate } = ctx;
+  const { state, sendMessage, runAgentGoal, steerAgent, decideApproval, triggerEmergencyStop, voiceCtrl, apiFetch, toast, escapeHtml, renderMarkdown, navigate } = ctx;
   const { listening, speaking } = state.voiceState;
+  const ag = state.agentState;
+  const isAgentRunning = !!ag?.running;
+
+  const agentCardHtml = ag && (ag.running || ag.steps_log?.length || ag.summary) ? `
+    <div class="approval-card" style="flex-direction:column;align-items:stretch;gap:10px;border-color:${ag.running ? "var(--accent)" : "var(--border-strong)"}">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <span class="tag ${ag.running ? "accent" : (ag.status === "done" ? "ok" : "warn")}">
+            ${ag.running ? `Step ${ag.step}/${ag.max_steps}` : escapeHtml(ag.status.toUpperCase())}
+          </span>
+          <strong style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(ag.goal || "Auto Task")}</strong>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <span class="muted">${ag.elapsed_s ? `${ag.elapsed_s}s` : ""}</span>
+          ${ag.running ? `<button type="button" class="btn btn-sm btn-danger" id="agent-stop-inline">Stop</button>` : `<button type="button" class="btn btn-sm btn-ghost" id="agent-dismiss-inline">${Icons.x()}</button>`}
+        </div>
+      </div>
+      ${(ag.steps_log?.length) ? `
+        <div style="display:flex;flex-direction:column;gap:4px;max-height:140px;overflow-y:auto">
+          ${ag.steps_log.slice(-5).map((s) => `
+            <div class="list-row" style="padding:6px 10px">
+              <div class="list-row-main">
+                <div style="font-size:12px"><strong>#${s.step}</strong> <span class="mono">${escapeHtml(s.action_type)}</span> &mdash; ${escapeHtml(s.speak || s.thought || s.result || "")}</div>
+              </div>
+              <span class="muted mono">${s.latency_ms ? `${s.latency_ms}ms` : ""}</span>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+      ${ag.summary && !ag.running ? `<div class="muted">${escapeHtml(ag.summary)}</div>` : ""}
+    </div>
+  ` : "";
 
   const approvalHtml = state.approvals.map((apr) => `
     <div class="approval-card" data-apr="${apr.id}">
@@ -39,7 +71,7 @@ export function renderAssistantView(root, ctx) {
           ${Icons.mic(34)}
         </button>
         <h2 class="welcome-title">${listening ? "Listening to you…" : speaking ? "Speaking reply…" : "What should we handle?"}</h2>
-        <p class="welcome-sub">Tap the orb to talk hands-free, attach a screen or phone photo, or type any task. Runs locally on your PC and phone with unlimited memory and zero cloud token cutoffs.</p>
+        <p class="welcome-sub">Tap the orb to talk hands-free, enable <strong>Auto Task</strong> for multi-step Skydive screen control, or type while it works to steer live. Zero cloud token limits.</p>
         <div class="quick-chips">
           ${QUICK_PROMPTS.map((q) => `<button type="button" class="chip" data-quick="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join("")}
         </div>
@@ -67,6 +99,7 @@ export function renderAssistantView(root, ctx) {
       </div>
 
       <div class="composer-wrap">
+        ${agentCardHtml}
         ${approvalHtml}
         ${listening ? `
           <div class="live-transcript-bar">
@@ -96,6 +129,9 @@ export function renderAssistantView(root, ctx) {
           <button type="button" class="btn btn-ghost btn-icon" id="mic-btn" title="Voice input (hands-free)" style="${listening ? "color:var(--accent);background:var(--accent-soft)" : ""}">
             ${Icons.mic()}
           </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="auto-task-btn" title="Skydive multi-step autonomous mode (Observe -> Act -> Verify)" style="border-radius:999px;padding:4px 9px;font-size:11.5px;${state.autoTaskMode ? "background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent)" : ""}">
+            ${state.autoTaskMode ? "Auto Task: ON" : "Auto Task"}
+          </button>
           <button type="button" class="btn btn-ghost btn-icon" id="attach-screen-btn" title="Attach live PC screen with numbered controls" style="${state.attachedScreen ? "color:var(--accent);background:var(--accent-soft)" : ""}">
             ${Icons.screen()}
           </button>
@@ -103,8 +139,8 @@ export function renderAssistantView(root, ctx) {
             ${Icons.camera()}
             <input type="file" id="image-upload-input" accept="image/*" capture="environment" hidden />
           </label>
-          <input id="chat-input" class="composer-input" type="text" placeholder="Ask or say a command…" autocomplete="off" />
-          <button type="submit" class="btn btn-primary btn-icon" id="send-btn" title="Send" ${state.sending ? "disabled" : ""}>
+          <input id="chat-input" class="composer-input" type="text" placeholder="${isAgentRunning ? "Steer live while it works…" : (state.autoTaskMode ? "Describe goal to run on screen…" : "Ask or say a command…")}" autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-icon" id="send-btn" title="${isAgentRunning ? "Steer" : "Send"}" ${state.sending ? "disabled" : ""}>
             ${Icons.send()}
           </button>
         </form>
@@ -128,6 +164,16 @@ export function renderAssistantView(root, ctx) {
   root.querySelector("#orb-mic-btn")?.addEventListener("click", startVoice);
   root.querySelector("#mic-btn")?.addEventListener("click", startVoice);
   root.querySelector("#stop-mic-inline")?.addEventListener("click", () => voiceCtrl.stopListening());
+  root.querySelector("#agent-stop-inline")?.addEventListener("click", () => triggerEmergencyStop());
+  root.querySelector("#agent-dismiss-inline")?.addEventListener("click", () => {
+    state.agentState = null;
+    renderAssistantView(root, ctx);
+  });
+
+  root.querySelector("#auto-task-btn")?.addEventListener("click", () => {
+    state.autoTaskMode = !state.autoTaskMode;
+    renderAssistantView(root, ctx);
+  });
 
   root.querySelector("#attach-screen-btn")?.addEventListener("click", () => {
     state.attachedScreen = !state.attachedScreen;
@@ -163,7 +209,13 @@ export function renderAssistantView(root, ctx) {
     const val = input?.value || "";
     if (!val.trim() && !state.attachedImageB64) return;
     input.value = "";
-    sendMessage(val, "text");
+    if (isAgentRunning) {
+      steerAgent(val);
+    } else if (state.autoTaskMode && !state.attachedImageB64) {
+      runAgentGoal(val);
+    } else {
+      sendMessage(val, "text");
+    }
   });
 
   root.querySelectorAll("[data-quick]").forEach((btn) =>

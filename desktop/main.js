@@ -5,6 +5,7 @@ const http = require("http");
 const SERVER_URL = process.env.SKYLOCAL_URL || "http://127.0.0.1:8765";
 
 let mainWin = null;
+let capsuleWin = null;
 let overlayWin = null;
 let tray = null;
 let lastEscTime = 0;
@@ -34,12 +35,38 @@ function createOverlayWindow() {
   overlayWin.loadFile(path.join(__dirname, "overlay.html"));
 }
 
+function createCapsuleWindow() {
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  const cw = 620;
+  const ch = 96;
+  capsuleWin = new BrowserWindow({
+    x: Math.round((width - cw) / 2),
+    y: height - ch - 18,
+    width: cw,
+    height: ch,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    resizable: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  capsuleWin.setAlwaysOnTop(true, "floating");
+  capsuleWin.loadFile(path.join(__dirname, "capsule.html"));
+}
+
 function createMainWindow() {
   mainWin = new BrowserWindow({
     width: 1120,
     height: 760,
     minWidth: 420,
     minHeight: 560,
+    show: false,
     title: "SkyLocal",
     backgroundColor: "#0e1013",
     autoHideMenuBar: true,
@@ -70,34 +97,39 @@ function triggerEmergencyStop() {
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, "..", "frontend", "assets", "icon-192.png"));
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon.resize({ width: 18, height: 18 }));
-  tray.setToolTip("SkyLocal — Unlimited Local AI");
+  tray.setToolTip("SkyLocal - Skydive Floating Capsule");
   const menu = Menu.buildFromTemplate([
-    { label: "Open SkyLocal (Ctrl+Space)", click: () => { mainWin?.show(); mainWin?.focus(); } },
+    { label: "Toggle Floating Capsule (Ctrl+Space)", click: () => (capsuleWin?.isVisible() ? capsuleWin.hide() : capsuleWin?.show()) },
+    { label: "Open Full Dashboard", click: () => { mainWin?.show(); mainWin?.focus(); } },
     { label: "Clear Screen Annotations", click: () => overlayWin?.webContents.send("overlay:clear") },
-    { label: "Emergency Stop (Esc×2)", click: triggerEmergencyStop },
+    { label: "Emergency Stop (Escx2)", click: triggerEmergencyStop },
     { type: "separator" },
     { label: "Quit SkyLocal", click: () => { app.isQuitting = true; app.quit(); } },
   ]);
   tray.setContextMenu(menu);
   tray.on("click", () => {
-    if (mainWin?.isVisible()) mainWin.hide();
-    else { mainWin?.show(); mainWin?.focus(); }
+    if (capsuleWin?.isVisible()) capsuleWin.hide();
+    else { capsuleWin?.show(); capsuleWin?.focus(); }
   });
 }
 
-ipcMain.on("overlay:set-url", () => SERVER_URL);
+ipcMain.on("capsule:open-main", () => {
+  mainWin?.show();
+  mainWin?.focus();
+});
 
 app.whenReady().then(() => {
   createOverlayWindow();
+  createCapsuleWindow();
   createMainWindow();
   createTray();
 
   globalShortcut.register("CommandOrControl+Space", () => {
-    if (!mainWin) return;
-    if (mainWin.isVisible() && mainWin.isFocused()) mainWin.hide();
+    if (!capsuleWin) return;
+    if (capsuleWin.isVisible() && capsuleWin.isFocused()) capsuleWin.hide();
     else {
-      mainWin.show();
-      mainWin.focus();
+      capsuleWin.show();
+      capsuleWin.focus();
     }
   });
 

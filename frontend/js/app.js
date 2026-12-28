@@ -31,6 +31,9 @@ export const state = {
   voiceState: { listening: false, speaking: false },
   attachedImageB64: null,
   attachedScreen: false,
+  agentState: null,
+  liveWatch: false,
+  autoTaskMode: false,
   sending: false,
   wsConnected: false,
   lastEscTs: 0,
@@ -148,6 +151,45 @@ export async function sendMessage(text, source = "text") {
   }
 }
 
+export async function runAgentGoal(goal) {
+  const txt = (goal || "").trim();
+  if (!txt) return;
+  try {
+    const isMobile = window.innerWidth <= 820;
+    const res = await apiFetch("/api/agent/run", {
+      method: "POST",
+      body: { goal: txt, device: isMobile ? "mobile" : "pc" },
+    });
+    state.agentState = res.agent;
+    toast("Skydive Auto Task started — type anytime to steer!", "ok");
+    renderCurrentView();
+  } catch (err) {
+    toast("Auto Task error: " + err.message, "danger");
+  }
+}
+
+export async function steerAgent(text) {
+  const txt = (text || "").trim();
+  if (!txt) return;
+  try {
+    await apiFetch("/api/agent/steer", { method: "POST", body: { text: txt } });
+    toast(`Steering sent: "${txt}"`, "ok");
+  } catch (err) {
+    toast("Steer error: " + err.message, "danger");
+  }
+}
+
+export async function toggleLiveWatch(enabled) {
+  try {
+    const res = await apiFetch("/api/screen/watch", { method: "POST", body: { enabled: !!enabled } });
+    state.liveWatch = !!res.enabled;
+    toast(state.liveWatch ? "Live Watch ON (1 fps, change-gated)." : "Live Watch paused.", "ok");
+    renderCurrentView();
+  } catch (err) {
+    toast("Live Watch error: " + err.message, "danger");
+  }
+}
+
 export async function triggerEmergencyStop() {
   voiceCtrl.stopListening();
   voiceCtrl.stopSpeaking();
@@ -255,7 +297,7 @@ export function renderCurrentView() {
   const root = document.getElementById("view-root");
   if (!root) return;
 
-  const ctx = { state, apiFetch, toast, sendMessage, decideApproval, voiceCtrl, navigate, refreshHealth, applyTheme, escapeHtml, renderMarkdown };
+  const ctx = { state, apiFetch, toast, sendMessage, runAgentGoal, steerAgent, toggleLiveWatch, triggerEmergencyStop, decideApproval, voiceCtrl, navigate, refreshHealth, applyTheme, escapeHtml, renderMarkdown };
   if (state.route === "assistant") viewCleanup = renderAssistantView(root, ctx);
   else if (state.route === "screen") viewCleanup = renderScreenView(root, ctx);
   else if (state.route === "devices") viewCleanup = renderDevicesView(root, ctx);
@@ -322,8 +364,23 @@ function connectWebSocket() {
       } else if (msg.type === "timer_done") {
         toast(`Timer finished: ${msg.label}`, "ok");
         voiceCtrl.speak(`Timer finished: ${msg.label}`, state.settings.speak_replies);
+      } else if (msg.type === "agent_status") {
+        state.agentState = msg.agent;
+        if (!msg.agent?.running && msg.agent?.summary) {
+          toast(msg.agent.summary, msg.agent.status === "done" ? "ok" : "warn");
+          voiceCtrl.speak(msg.agent.summary, state.settings.speak_replies);
+        }
+        if (state.route === "assistant") renderCurrentView();
+      } else if (msg.type === "agent_step") {
+        state.agentState = msg.agent;
+        if (msg.step?.speak) voiceCtrl.speak(msg.step.speak, state.settings.speak_replies);
+        if (state.route === "assistant") renderCurrentView();
+      } else if (msg.type === "live_watch_status") {
+        state.liveWatch = !!msg.enabled;
+        if (state.route === "screen") renderCurrentView();
       } else if (msg.type === "stopped") {
         state.approvals = [];
+        if (state.agentState) state.agentState.running = false;
         toast("Stopped all active tasks.", "danger");
         renderCurrentView();
       }

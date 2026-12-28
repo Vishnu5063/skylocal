@@ -252,3 +252,73 @@ class LocalLLMEngine:
                 "- Open **Models & Voice** to connect **Ollama + qwen3-vl:2b** (tuned for 8 GB Intel i5 PCs)."
             )
         return {"reply": msg, "action": None, "model": "local-router", "provider": "offline", "offline": True}
+
+    async def plan_step(
+        self,
+        prompt_text: str,
+        image_b64: str,
+        settings: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Request one structured Skydive JSON step with format=json for high reliability on 2B/4B local VLMs."""
+        from .agent_loop import AGENT_SYSTEM_PROMPT
+
+        provider = settings.get("llm_provider", "ollama")
+        model = settings.get("vision_model", "qwen3-vl:2b")
+        max_img_w = int(settings.get("max_image_width", 1024))
+        num_ctx = int(settings.get("ollama_num_ctx", 4096))
+        disable_think = bool(settings.get("ollama_disable_think", True))
+        downscaled = self._downscale_b64(image_b64, max_width=max_img_w)
+
+        messages = [
+            {"role": "system", "content": AGENT_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt_text, "images": [downscaled]},
+        ]
+
+        if provider == "openai_compat":
+            base = settings.get("openai_compat_url", "http://127.0.0.1:1234/v1").rstrip("/")
+            headers = {"Content-Type": "application/json"}
+            if settings.get("openai_compat_key"):
+                headers["Authorization"] = f"Bearer {settings['openai_compat_key']}"
+            oai_msgs = [
+                {"role": "system", "content": AGENT_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt_text},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{downscaled}"}},
+                    ],
+                },
+            ]
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    resp = await client.post(
+                        f"{base}/chat/completions",
+                        headers=headers,
+                        json={"model": model, "messages": oai_msgs, "temperature": 0.1},
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    return {"reply": data["choices"][0]["message"]["content"], "model": model, "offline": False}
+            except Exception as exc:
+                return {"reply": str(exc), "model": model, "offline": True}
+
+        base = settings.get("ollama_url", "http://127.0.0.1:11434").rstrip("/")
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.1, "num_ctx": num_ctx},
+            "keep_alive": "10m",
+        }
+        if disable_think and ("qwen3" in model.lower() or "qwen4" in model.lower()):
+            payload["think"] = False
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(f"{base}/api/chat", json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                return {"reply": data.get("message", {}).get("content", ""), "model": model, "offline": False}
+        except Exception as exc:
+            return {"reply": str(exc), "model": model, "offline": True}

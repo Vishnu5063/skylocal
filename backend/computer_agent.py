@@ -67,6 +67,8 @@ class Annotation:
     kind: str  # pointer | circle | note | arrow
     x: float   # normalized 0..1
     y: float   # normalized 0..1
+    x2: float | None = None
+    y2: float | None = None
     w: float = 0.08
     h: float = 0.08
     text: str = ""
@@ -79,6 +81,8 @@ class Annotation:
             "kind": self.kind,
             "x": self.x,
             "y": self.y,
+            "x2": self.x2,
+            "y2": self.y2,
             "w": self.w,
             "h": self.h,
             "text": self.text,
@@ -388,12 +392,25 @@ class ComputerAgent:
         region: str | None = None,
         text: str = "",
         color: str = "#4B8DF8",
+        x2: float | None = None,
+        y2: float | None = None,
     ) -> dict[str, Any]:
         if region and region.lower() in REGION_COORDS:
             x, y = REGION_COORDS[region.lower()]
         ax = 0.5 if x is None else max(0.03, min(0.97, float(x)))
         ay = 0.14 if y is None else max(0.03, min(0.97, float(y)))
-        ann = Annotation(id=f"ann_{uuid.uuid4().hex[:8]}", kind=kind, x=ax, y=ay, text=text, color=color)
+        ax2 = max(0.03, min(0.97, float(x2))) if x2 is not None else None
+        ay2 = max(0.03, min(0.97, float(y2))) if y2 is not None else None
+        ann = Annotation(
+            id=f"ann_{uuid.uuid4().hex[:8]}",
+            kind=kind,
+            x=ax,
+            y=ay,
+            x2=ax2,
+            y2=ay2,
+            text=text,
+            color=color,
+        )
         self.annotations.append(ann)
         if len(self.annotations) > 12:
             self.annotations = self.annotations[-12:]

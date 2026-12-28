@@ -24,12 +24,26 @@ export function renderScreenView(root, ctx) {
 
   function draw() {
     const cap = state.screenCapture;
-    const annHtml = (state.annotations || []).map((a) => {
+    const arrows = (state.annotations || []).filter((a) => a.kind === "arrow" && a.x2 != null && a.y2 != null);
+    const arrowSvg = arrows.length ? `
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
+        <defs>
+          <marker id="sky-arrow-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#4b8df8" />
+          </marker>
+        </defs>
+        ${arrows.map((a) => `<line x1="${a.x * 100}" y1="${a.y * 100}" x2="${a.x2 * 100}" y2="${a.y2 * 100}" stroke="${escapeHtml(a.color || "#4b8df8")}" stroke-width="0.9" marker-end="url(#sky-arrow-head)" />`).join("")}
+      </svg>
+    ` : "";
+
+    const annHtml = arrowSvg + (state.annotations || []).map((a) => {
       const left = (a.x * 100).toFixed(1) + "%";
       const top = (a.y * 100).toFixed(1) + "%";
-      if (a.kind === "pointer") return `<div class="ann-pointer" style="left:${left};top:${top}" title="${escapeHtml(a.text)}"></div>`;
-      if (a.kind === "note") return `<div class="ann-note" style="left:${left};top:${top}">${escapeHtml(a.text || "Note")}</div>`;
-      return `<div class="ann-circle" style="left:${left};top:${top}"></div>`;
+      const col = escapeHtml(a.color || "#4b8df8");
+      if (a.kind === "arrow") return "";
+      if (a.kind === "pointer") return `<div class="ann-pointer" style="left:${left};top:${top};background:${col};transition:left 260ms ease,top 260ms ease" title="${escapeHtml(a.text)}"></div>`;
+      if (a.kind === "note") return `<div class="ann-note" style="left:${left};top:${top};border-color:${col}">${escapeHtml(a.text || "Note")}</div>`;
+      return `<div class="ann-circle" style="left:${left};top:${top};border-color:${col}"></div>`;
     }).join("");
 
     root.innerHTML = `
@@ -37,9 +51,10 @@ export function renderScreenView(root, ctx) {
         <div class="section-header">
           <div>
             <h2>Live Screen Control &amp; Annotations</h2>
-            <p>${cap?.virtual_display ? "Headless preview active — connect on a PC display to watch & control your real desktop." : "Click anywhere on the frame to drop a Skydive pointer, circle, or note synced to the desktop overlay."}</p>
+            <p>${cap?.virtual_display ? "Headless preview active — connect on a PC display to watch & control your real desktop." : "Click anywhere to drop a Skydive pointer, circle, arrow, or note synced to the desktop overlay."}</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-sm ${state.liveWatch ? "btn-ok" : ""}" id="live-watch-btn">${state.liveWatch ? "Live Watch: ON" : "Live Watch (1 fps)"}</button>
             <button class="btn btn-primary btn-sm" id="scan-som-btn">${Icons.scan()} Number controls (SoM)</button>
             <button class="btn btn-sm" id="refresh-cap-btn">${Icons.refresh()} Capture</button>
             <button class="btn btn-sm" id="clear-ann-btn">${Icons.trash()} Clear marks</button>
@@ -117,6 +132,9 @@ export function renderScreenView(root, ctx) {
     root.querySelectorAll("[data-tool]").forEach((b) =>
       b.addEventListener("click", () => { tool = b.dataset.tool; draw(); })
     );
+    root.querySelector("#live-watch-btn")?.addEventListener("click", () => {
+      ctx.toggleLiveWatch?.(!state.liveWatch);
+    });
     root.querySelector("#refresh-cap-btn")?.addEventListener("click", () => refreshCapture(false));
     root.querySelector("#scan-som-btn")?.addEventListener("click", () => refreshCapture(true));
     root.querySelector("#clear-ann-btn")?.addEventListener("click", async () => {

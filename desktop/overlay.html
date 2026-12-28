@@ -12,7 +12,13 @@
       overflow: hidden;
       background: transparent;
       pointer-events: none;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", sans-serif;
+    }
+    #arrows {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
     }
     .ann-circle {
       position: fixed;
@@ -23,46 +29,89 @@
       border: 3.5px solid #4b8df8;
       box-shadow: 0 0 0 8px rgba(75, 141, 248, 0.22);
     }
-    .ann-pointer {
+    .ai-cursor {
       position: fixed;
-      width: 18px;
-      height: 18px;
-      margin: -9px 0 0 -9px;
+      width: 20px;
+      height: 20px;
+      margin: -10px 0 0 -10px;
       border-radius: 50%;
       background: #4b8df8;
       border: 3px solid #ffffff;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+      transition: left 280ms cubic-bezier(0.22, 1, 0.36, 1), top 280ms cubic-bezier(0.22, 1, 0.36, 1);
+      display: none;
     }
     .ann-note {
       position: fixed;
       transform: translate(-50%, -120%);
       padding: 7px 12px;
       border-radius: 10px;
-      background: rgba(16, 20, 26, 0.92);
+      background: rgba(16, 20, 26, 0.94);
       color: #f2f4f7;
       border: 1.5px solid #4b8df8;
       font-size: 13px;
       font-weight: 500;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
       white-space: nowrap;
     }
   </style>
 </head>
 <body>
+  <svg id="arrows" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <defs>
+      <marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#4b8df8" />
+      </marker>
+    </defs>
+    <g id="arrow-group"></g>
+  </svg>
   <div id="layer"></div>
+  <div id="ai-cursor" class="ai-cursor"></div>
   <script>
     const layer = document.getElementById("layer");
+    const arrowGroup = document.getElementById("arrow-group");
+    const aiCursor = document.getElementById("ai-cursor");
+
     function render(items) {
       layer.innerHTML = "";
+      arrowGroup.innerHTML = "";
+      let latestPointer = null;
+
       for (const a of (items || [])) {
-        const el = document.createElement("div");
-        el.className = a.kind === "pointer" ? "ann-pointer" : (a.kind === "note" ? "ann-note" : "ann-circle");
-        el.style.left = (a.x * 100) + "%";
-        el.style.top = (a.y * 100) + "%";
-        if (a.kind === "note") el.textContent = a.text || "Look here";
-        layer.appendChild(el);
+        const col = a.color || "#4b8df8";
+        if (a.kind === "arrow" && a.x2 != null && a.y2 != null) {
+          const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+          line.setAttribute("x1", a.x * 100);
+          line.setAttribute("y1", a.y * 100);
+          line.setAttribute("x2", a.x2 * 100);
+          line.setAttribute("y2", a.y2 * 100);
+          line.setAttribute("stroke", col);
+          line.setAttribute("stroke-width", "0.75");
+          line.setAttribute("marker-end", "url(#head)");
+          arrowGroup.appendChild(line);
+        } else if (a.kind === "pointer") {
+          latestPointer = a;
+        } else {
+          const el = document.createElement("div");
+          el.className = a.kind === "note" ? "ann-note" : "ann-circle";
+          el.style.left = (a.x * 100) + "%";
+          el.style.top = (a.y * 100) + "%";
+          el.style.borderColor = col;
+          if (a.kind === "note") el.textContent = a.text || "Look here";
+          layer.appendChild(el);
+        }
+      }
+
+      if (latestPointer) {
+        aiCursor.style.display = "block";
+        aiCursor.style.background = latestPointer.color || "#4b8df8";
+        aiCursor.style.left = (latestPointer.x * 100) + "%";
+        aiCursor.style.top = (latestPointer.y * 100) + "%";
+      } else {
+        aiCursor.style.display = "none";
       }
     }
+
     window.skyOverlay?.onClear(() => render([]));
     function connect() {
       const wsUrl = window.skyOverlay?.serverWs || "ws://127.0.0.1:8765/ws?device=overlay";
