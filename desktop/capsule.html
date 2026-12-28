@@ -80,26 +80,35 @@
     <span class="dot" id="dot"></span>
     <input id="cmd" type="text" placeholder="Tell SkyLocal what to do on screen… (Esc×2 stops)" autocomplete="off" />
     <button type="button" id="mode-btn" title="Toggle Auto Task vs Instant Chat">Auto</button>
+    <button type="button" id="mute-btn" title="Mute/unmute background listening">Mic</button>
     <button type="submit" class="btn-go">Go</button>
     <button type="button" class="btn-stop" id="stop-btn">Stop</button>
     <button type="button" id="expand-btn" title="Open full SkyLocal dashboard">Open</button>
   </form>
-  <div class="status" id="status">SkyLocal ready &middot; Ctrl+Space toggles</div>
+  <div class="status" id="status">SkyLocal Skydive ready &middot; Ctrl+Space toggles</div>
   <script>
     const apiBase = window.skyOverlay?.serverUrl || "http://127.0.0.1:8765";
     const wsUrl = window.skyOverlay?.serverWs || "ws://127.0.0.1:8765/ws?device=overlay";
     let autoMode = true;
     let running = false;
+    let micMuted = false;
 
     const statusEl = document.getElementById("status");
     const dotEl = document.getElementById("dot");
     const cmdEl = document.getElementById("cmd");
     const modeBtn = document.getElementById("mode-btn");
+    const muteBtn = document.getElementById("mute-btn");
 
     modeBtn.onclick = () => {
       autoMode = !autoMode;
       modeBtn.textContent = autoMode ? "Auto" : "Chat";
       cmdEl.placeholder = autoMode ? "Tell SkyLocal what to do on screen… (Esc×2 stops)" : "Ask or run instant command…";
+    };
+    muteBtn.onclick = () => {
+      micMuted = !micMuted;
+      muteBtn.textContent = micMuted ? "Muted" : "Mic";
+      muteBtn.style.background = micMuted ? "rgba(224,159,62,0.28)" : "rgba(255,255,255,0.08)";
+      statusEl.textContent = micMuted ? "Background mic muted (tasks keep running)" : "Mic listening active";
     };
     document.getElementById("expand-btn").onclick = () => window.skyOverlay?.openMain();
     document.getElementById("stop-btn").onclick = () => fetch(apiBase + "/api/stop", { method: "POST" }).catch(() => {});
@@ -109,16 +118,18 @@
       const txt = cmdEl.value.trim();
       if (!txt) return;
       cmdEl.value = "";
+      const t0 = performance.now();
       if (running) {
         await fetch(apiBase + "/api/agent/steer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: txt }) });
-        statusEl.textContent = "Steering: " + txt;
+        statusEl.textContent = "Steering live: " + txt;
       } else if (autoMode) {
         await fetch(apiBase + "/api/agent/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goal: txt, device: "pc" }) });
         statusEl.textContent = "Starting Auto Task: " + txt;
       } else {
         const res = await fetch(apiBase + "/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: txt, device: "pc" }) });
         const data = await res.json();
-        statusEl.textContent = (data.assistant_message?.content || "Done").replace(/\s+/g, " ").slice(0, 90);
+        const ms = Math.round(performance.now() - t0);
+        statusEl.textContent = `${(data.assistant_message?.content || "Done").replace(/\s+/g, " ").slice(0, 78)} • ${ms}ms`;
       }
     };
 

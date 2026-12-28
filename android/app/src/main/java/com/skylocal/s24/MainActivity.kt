@@ -134,13 +134,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "SkyLocal S24  v5.0"
+            text = "SkyLocal S24  v6.0"
             setTextColor(Color.parseColor("#F2F4F7"))
             textSize = 24f
             paint.isFakeBoldText = true
         })
         root.addView(TextView(this).apply {
-            text = "Zero-picker voice PDF merge/summarize, AI email drafting, direct WhatsApp/calls, bulk multi-step chaining, Screen Vision & live research."
+            text = "Skydive Real-Time Edition — acts before you finish speaking, live gliding cursor & arrows/circles overlay, voice PDF/email chains & research."
             setTextColor(Color.parseColor("#9BA5B4"))
             textSize = 13f
             setPadding(0, dp(4), 0, dp(16))
@@ -436,6 +436,24 @@ class MainActivity : AppCompatActivity() {
             text = "Background topic briefing alerts (every 6 hrs)"
             setTextColor(Color.parseColor("#E3E8F0"))
             isChecked = prefs.researchAlertsEnabled
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val speculativeSwitch = Switch(this).apply {
+            text = "Act before I finish speaking (safe commands only)"
+            setTextColor(Color.parseColor("#E3E8F0"))
+            isChecked = prefs.speculativeEnabled
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val narrateSwitch = Switch(this).apply {
+            text = "Narrate every step aloud (Accessibility mode)"
+            setTextColor(Color.parseColor("#E3E8F0"))
+            isChecked = prefs.narrateSteps
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val largeOverlaySwitch = Switch(this).apply {
+            text = "Larger floating bar text (Accessibility mode)"
+            setTextColor(Color.parseColor("#E3E8F0"))
+            isChecked = prefs.largeOverlay
             setPadding(0, dp(4), 0, dp(8))
         }
         val providers = listOf("on_device", "ollama", "openai_compat")
@@ -469,8 +487,11 @@ class MainActivity : AppCompatActivity() {
         }
         cfgCard.addView(continuousSwitch)
         cfgCard.addView(wakeSwitch)
+        cfgCard.addView(speculativeSwitch)
         cfgCard.addView(visionSwitch)
         cfgCard.addView(alertSwitch)
+        cfgCard.addView(narrateSwitch)
+        cfgCard.addView(largeOverlaySwitch)
         cfgCard.addView(provSpinner, marginBottom(8))
         cfgCard.addView(modeSpinner, marginBottom(8))
         cfgCard.addView(urlInput, marginBottom(6))
@@ -480,8 +501,11 @@ class MainActivity : AppCompatActivity() {
         cfgCard.addView(primaryBtn("Save Preferences") {
             prefs.continuousListening = continuousSwitch.isChecked
             prefs.wakeWordOnly = wakeSwitch.isChecked
+            prefs.speculativeEnabled = speculativeSwitch.isChecked
             prefs.visionEnabled = visionSwitch.isChecked
             prefs.researchAlertsEnabled = alertSwitch.isChecked
+            prefs.narrateSteps = narrateSwitch.isChecked
+            prefs.largeOverlay = largeOverlaySwitch.isChecked
             prefs.provider = providers[provSpinner.selectedItemPosition]
             prefs.approvalMode = modes[modeSpinner.selectedItemPosition]
             prefs.ollamaUrl = urlInput.text.toString()
@@ -490,7 +514,7 @@ class MainActivity : AppCompatActivity() {
             prefs.speakReplies = speakSwitch.isChecked
             if (prefs.researchAlertsEnabled && memory.getTopics().isNotEmpty()) ResearchBriefingWorker.schedule(this)
             else ResearchBriefingWorker.cancel(this)
-            Toast.makeText(this, "Saved! Restart Floating Bar to apply live voice changes.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Saved! Restart Floating Bar to apply live changes.", Toast.LENGTH_SHORT).show()
             refreshStatuses()
         })
         root.addView(cfgCard, marginBottom(14))
@@ -501,15 +525,14 @@ class MainActivity : AppCompatActivity() {
             background = cardBg()
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        helpCard.addView(sectionTitle("Everything You Can Say (SkyLocal v5.0)"))
+        helpCard.addView(sectionTitle("Everything You Can Say (SkyLocal v6.0 Skydive)"))
         helpCard.addView(TextView(this).apply {
-            text = "• Bulk Task Chains: \"merge resume and marksheet pdfs and email them to hr@company.com\", \"summarize invoice pdf and save as note\", \"set alarm 7 am and close all apps\"\n" +
+            text = "• Live Visual Overlays: \"circle Search\", \"arrow to top right\", \"point to 4\", \"annotate Search saying tap here\", \"sticky note check this\", \"clear annotations\"\n" +
+                "• Bulk Task Chains: \"merge resume and marksheet pdfs and email them to hr@company.com\", \"summarize invoice pdf and save as note\", \"set alarm 7 am and close all apps\"\n" +
                 "• Zero-Picker PDF & DOCX: \"find docx\", \"open resume pdf\", \"summarize invoice pdf\", \"merge resume and cover letter pdfs\", \"merge latest 2 pdfs\"\n" +
-                "• Email, WhatsApp & Calls: \"write an email to hr@company.com saying I need leave tomorrow\", \"whatsapp Rahul saying reached home\", \"call Mom\" *(confirms safely before sending/dialing)*\n" +
-                "• One-Word Workflows: \"morning\", \"clean phone\", \"save workflow study as open YouTube and volume down\", \"run study\"\n" +
-                "• Screen Vision: tap 'See' or say \"what is on screen\", \"analyze screen\", \"explain this\", \"translate screen\", \"copy screen\"\n" +
-                "• Live Research & Alerts: \"research ...\", \"latest news India\", \"follow AI news\", \"brief me\", \"weather in Hyderabad\"\n" +
-                "• Open/Close Apps & UI: \"open YouTube\", \"close YouTube\", \"close all apps\", \"show numbers\" → \"tap 4\", \"stop\" / \"ruko\"."
+                "• Email, WhatsApp & Calls: \"write an email to hr@company.com saying I need leave tomorrow\", \"whatsapp Rahul saying reached home\", \"call Mom\"\n" +
+                "• Safety & Live Control: \"mute mic\" / \"unmute mic\", \"stop\" / \"ruko\" (cancels mid-sentence!), \"no, instead ...\" (live steering!)\n" +
+                "• Workflows & Vision: \"morning\", \"clean phone\", \"See\" button / \"what is on screen\", \"research ...\", \"follow AI news\", \"brief me\"."
             setTextColor(Color.parseColor("#B8C2D1"))
             textSize = 12.2f
             setLineSpacing(dp(4).toFloat(), 1.0f)

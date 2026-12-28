@@ -173,6 +173,12 @@ async def _execute_action(action_type: str, args: dict[str, Any], device: str = 
         await hub.broadcast({"type": "annotations_updated", "annotations": []})
         return {"ok": True, "reply": "Cleared all on-screen annotations."}
 
+    if action_type == "mute_mic":
+        muted = bool(args.get("muted", True))
+        _runtime_state["mic_muted"] = muted
+        await hub.broadcast({"type": "mic_state", "muted": muted})
+        return {"ok": True, "reply": "Background mic muted (tasks keep running)." if muted else "Background mic listening resumed.", "data": {"muted": muted}}
+
     if action_type == "system_status":
         st = system_status_summary()
         return {"ok": True, "reply": st["text"], "data": st}
@@ -631,6 +637,33 @@ async def api_chat(req: ChatRequest) -> dict[str, Any]:
         "latency_ms": latency_ms,
         "context": context_mgr.stats(req.session_id),
         "mode": llm_res.get("provider"),
+    }
+
+
+@app.post("/api/intent/partial")
+async def api_intent_partial(payload: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate a streaming partial transcript; execute immediately ONLY if safe & reversible."""
+    from backend.intent_router import evaluate_partial_intent
+
+    text = str(payload.get("text", "")).strip()
+    device = str(payload.get("device", "pc"))
+    t0 = time.perf_counter()
+    intent = evaluate_partial_intent(text)
+    if intent is None:
+        return {"fired": False, "reason": "not_safe_or_incomplete", "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
+    if intent.kind == "stop":
+        agent_loop.cancel()
+        res = safety.trigger_stop("Voice mid-sentence Stop")
+        await hub.broadcast({"type": "stopped", **res})
+        return {"fired": True, "kind": "stop", "reply": "Stopped.", "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
+    res = await _execute_action(intent.kind, intent.args, device=device)
+    return {
+        "fired": True,
+        "kind": intent.kind,
+        "matched_rule": intent.matched_rule,
+        "reply": res.get("reply", ""),
+        "ok": res.get("ok", True),
+        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
     }
 
 

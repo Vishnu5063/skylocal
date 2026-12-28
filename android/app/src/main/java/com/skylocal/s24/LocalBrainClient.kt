@@ -235,10 +235,10 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
                 append("USER MEMORY: ").append(memories.take(6).joinToString("; ")).append('\n')
             }
             if (controlsSummary.isNotBlank()) {
-                append("CONTROLS:\n").append(controlsSummary.take(1800)).append('\n')
+                append("CONTROLS:\n").append(controlsSummary.take(950)).append('\n')
             }
             if (recentSteps.isNotEmpty()) {
-                append("RECENT STEPS: ").append(recentSteps.takeLast(5).joinToString(" | "))
+                append("RECENT STEPS: ").append(recentSteps.takeLast(4).joinToString(" | "))
             }
         }
 
@@ -247,7 +247,7 @@ Cite source numbers like [1] or [2]. Do not invent facts missing from the source
                 context = context,
                 prompt = userPrompt,
                 systemPrompt = AGENT_SYSTEM,
-                maxTokens = 200
+                maxTokens = 115
             )
             return res.map { parseDecision(it) }
         }

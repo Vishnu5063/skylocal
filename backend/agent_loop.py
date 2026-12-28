@@ -127,6 +127,7 @@ class AgentRunState:
     summary: str = ""
 
     def to_public(self) -> dict[str, Any]:
+        lats = [s["latency_ms"] for s in self.steps_log if isinstance(s.get("latency_ms"), (int, float))]
         return {
             "run_id": self.run_id,
             "goal": self.goal,
@@ -136,6 +137,7 @@ class AgentRunState:
             "max_steps": self.max_steps,
             "steps_log": self.steps_log[-16:],
             "pending_steering": len(self.steering_queue),
+            "avg_step_ms": round(sum(lats) / len(lats)) if lats else 0,
             "elapsed_s": round((self.ended_at or time.time()) - self.started_at, 1) if self.started_at else 0.0,
             "summary": self.summary,
         }
@@ -332,7 +334,7 @@ class SkydiveAgentLoop:
                     break
 
                 prev_img = curr_img
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.14)
             else:
                 self.state.status = "ask_user"
                 self.state.summary = f"Reached {self.state.max_steps} steps — say 'continue' or steer me to keep going."

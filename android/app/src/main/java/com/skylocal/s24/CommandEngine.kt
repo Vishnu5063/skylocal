@@ -50,13 +50,22 @@ data class CommandOutcome(
     val saveLastNote: Boolean = false,
     val runWorkflow: String? = null,
     val saveWorkflowName: String? = null,
-    val saveWorkflowSteps: String? = null
+    val saveWorkflowSteps: String? = null,
+    val annotateKind: String? = null, // circle | arrow | note
+    val annotateTarget: String? = null,
+    val annotateText: String? = null,
+    val clearAnnotationsOnly: Boolean = false,
+    val muteMicAction: String? = null // mute | unmute
 )
 
 class CommandEngine(private val context: Context, private val prefs: Prefs) {
 
     val memory = LocalMemory(context)
     private var lastRepeatable: (() -> CommandOutcome)? = null
+
+    // 60-second in-memory app launcher cache for <1ms speculative & open/close lookups
+    private var appCache: List<Triple<String, String, String>> = emptyList() // (label, lowerLabel, pkg)
+    private var appCacheAtMs: Long = 0L
 
     fun executeLocal(raw: String): CommandOutcome {
         val text = raw.trim()
@@ -65,11 +74,35 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
 
         if (low.isEmpty()) return CommandOutcome("Say or type anything.")
 
-        if (low in setOf("stop", "cancel", "ruko", "band karo", "halt", "stop listening", "pause mic")) {
+        if (low in setOf("stop", "cancel", "ruko", "band karo", "halt")) {
             return CommandOutcome("Stopped.", clearMarks = true)
+        }
+        if (low in setOf("mute mic", "mute background", "mute listening", "stop listening", "pause mic", "quiet mode")) {
+            return CommandOutcome("Background mic muted.", muteMicAction = "mute")
+        }
+        if (low in setOf("unmute mic", "unmute", "resume listening", "start listening")) {
+            return CommandOutcome("Live listening resumed.", muteMicAction = "unmute")
+        }
+        if (low in setOf("clear annotations", "clear drawing", "clear drawings", "erase drawing")) {
+            return CommandOutcome("Cleared drawings.", clearAnnotationsOnly = true)
         }
         if (low in setOf("clear", "clear marks", "hide numbers", "hide marks")) {
             return CommandOutcome("Cleared marks.", clearMarks = true)
+        }
+        // Skydive Live Visual Annotations: circle, arrow, point to, highlight, sticky note
+        Regex("^(?:circle|highlight|spotlight)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val tgt = m.groupValues[1].trim()
+            return CommandOutcome("Highlighting '$tgt'", annotateKind = "circle", annotateTarget = tgt, annotateText = tgt)
+        }
+        Regex("^(?:point to|arrow to|draw arrow to|show me)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val tgt = m.groupValues[1].trim()
+            return CommandOutcome("Pointing to '$tgt'", annotateKind = "arrow", annotateTarget = tgt, annotateText = tgt)
+        }
+        Regex("^(?:annotate|label)\\s+(.+?)\\s+(?:saying|with|as)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return CommandOutcome("Annotated '${m.groupValues[1].trim()}'", annotateKind = "note", annotateTarget = m.groupValues[1].trim(), annotateText = m.groupValues[2].trim())
+        }
+        Regex("^(?:sticky note|overlay note|draw note)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            return CommandOutcome("Pinned note.", annotateKind = "note", annotateTarget = "center", annotateText = m.groupValues[1].trim())
         }
         if (low in setOf("again", "more", "a little more", "repeat", "aur")) {
             return lastRepeatable?.invoke() ?: CommandOutcome("Nothing to repeat yet.")
@@ -613,18 +646,41 @@ class CommandEngine(private val context: Context, private val prefs: Prefs) {
         }
     }
 
+    private fun ensureAppCache(): List<Triple<String, String, String>> {
+        val now = System.currentTimeMillis()
+        if (appCache.isNotEmpty() && now - appCacheAtMs < 60_000L) return appCache
+        return try {
+            val pm = context.packageManager
+            val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            val built = apps.map {
+                val lbl = it.loadLabel(pm).toString()
+                Triple(lbl, lbl.lowercase(Locale.US), it.activityInfo.packageName)
+            }
+            appCache = built
+            appCacheAtMs = now
+            built
+        } catch (_: Exception) {
+            appCache
+        }
+    }
+
+    /** Ultra-fast <1ms check used by SpeculativeRunner before launching apps on partial transcripts. */
+    fun isKnownAppExact(name: String): Boolean {
+        val low = normalizeAlias(name)
+        if (low == "settings") return true
+        return ensureAppCache().any { it.second == low || (low.length >= 4 && it.second.startsWith(low)) }
+    }
+
     fun resolveInstalledApp(name: String): Pair<String, String>? {
         val low = normalizeAlias(name)
         if (low == "settings") return "Settings" to "com.android.settings"
-        val pm = context.packageManager
-        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-        val exact = apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US) == low }
-        val starts = exact ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase(Locale.US).startsWith(low) }
+        val apps = ensureAppCache()
+        val exact = apps.firstOrNull { it.second == low }
+        val starts = exact ?: apps.firstOrNull { it.second.startsWith(low) }
         val fuzzy = starts ?: apps.firstOrNull {
-            it.loadLabel(pm).toString().lowercase(Locale.US).contains(low) ||
-                it.activityInfo.packageName.lowercase(Locale.US).contains(low.replace(" ", ""))
+            it.second.contains(low) || it.third.lowercase(Locale.US).contains(low.replace(" ", ""))
         }
-        return fuzzy?.let { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+        return fuzzy?.let { it.first to it.third }
     }
 
     fun openAppByName(name: String): CommandOutcome {

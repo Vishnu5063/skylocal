@@ -159,10 +159,10 @@ object OnDeviceBrain {
         }
         return try {
             releaseInternal()
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(4, 6)
             val model = Llama.loadModel(
                 modelPath = file.absolutePath,
-                config = LlamaConfig(contextSize = 2048, threads = threads)
+                config = LlamaConfig(contextSize = 1536, threads = threads)
             )
             loadedHandle = model
             loadedPath = file.absolutePath
@@ -176,7 +176,7 @@ object OnDeviceBrain {
         context: Context,
         prompt: String,
         systemPrompt: String,
-        maxTokens: Int = 240
+        maxTokens: Int = 160
     ): Result<String> = mutex.withLock {
         val loaded = ensureLoadedLocked(context).getOrElse { return@withLock Result.failure(it) }
         return@withLock try {

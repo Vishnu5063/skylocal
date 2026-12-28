@@ -67,7 +67,9 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
     private var inputBox: EditText? = null
     private var approvalCard: LinearLayout? = null
     private var answerCard: LinearLayout? = null
-    private var badgesView: SomOverlayView? = null
+    private var badgesView: SkydiveCanvasView? = null
+    private lateinit var speculative: SpeculativeRunner
+    private val steeringQueue = ArrayDeque<String>()
 
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -100,6 +102,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         prefs = Prefs(this)
         engine = CommandEngine(this, prefs)
+        speculative = SpeculativeRunner(isKnownApp = { name -> engine.isKnownAppExact(name) })
         tts = TextToSpeech(this, this)
         startForegroundNotif()
         buildSomOverlay()
@@ -202,7 +205,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun buildSomOverlay() {
-        val view = SomOverlayView(this)
+        val view = SkydiveCanvasView(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -219,7 +222,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
     private fun buildFloatingPill() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(if (prefs.largeOverlay) 14 else 10), dp(if (prefs.largeOverlay) 11 else 8), dp(if (prefs.largeOverlay) 14 else 10), dp(if (prefs.largeOverlay) 11 else 8))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#EE14181E"))
                 cornerRadius = dp(22).toFloat()
@@ -246,9 +249,9 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         bar.addView(stopBtn, lpWrap())
 
         val status = TextView(this).apply {
-            text = "SkyLocal v5.0 ready  •  drag to move"
+            text = "SkyLocal v6.0 Skydive ready  •  drag to move"
             setTextColor(Color.parseColor("#A5B0BF"))
-            textSize = 11f
+            textSize = if (prefs.largeOverlay) 13.5f else 11f
             setPadding(dp(4), dp(4), dp(4), 0)
             maxLines = 2
         }
@@ -549,12 +552,19 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                         if (heard.isNotEmpty() && !isSelfEcho(heard)) {
                             val filtered = applyWakeWord(heard)
                             if (filtered != null) {
-                                mainHandler.post { statusText?.text = "Heard: $filtered" }
-                                handleCommand(filtered)
+                                val remaining = if (prefs.speculativeEnabled) {
+                                    speculative.resolveFinalAfterSpeculative(filtered)
+                                } else filtered
+                                if (!remaining.isNullOrBlank()) {
+                                    mainHandler.post { statusText?.text = "Heard: $remaining" }
+                                    routeVoiceInput(remaining)
+                                }
                             }
+                        } else {
+                            speculative.resetPartial()
                         }
                         if (continuousMode && !speakingTts) {
-                            scheduleRestartListen(420L)
+                            scheduleRestartListen(300L)
                         } else {
                             updateLiveButtonUi()
                         }
@@ -563,6 +573,25 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                         val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                         if (part.isNotEmpty() && !isSelfEcho(part)) {
                             mainHandler.post { statusText?.text = "…${part.take(55)}" }
+                            if (prefs.speculativeEnabled) {
+                                val filtered = applyWakeWord(part) ?: return
+                                when (val dec = speculative.evaluatePartial(filtered)) {
+                                    is SpeculativeDecision.InstantStop -> {
+                                        mainHandler.post { statusText?.text = "⚡ Stopped mid-sentence" }
+                                        stopAll()
+                                    }
+                                    is SpeculativeDecision.PrewarmScreen -> {
+                                        scope.launch(Dispatchers.IO) {
+                                            SkyAccessibilityService.instance?.readAllScreenText(1600)
+                                        }
+                                    }
+                                    is SpeculativeDecision.ExecuteSafe -> {
+                                        mainHandler.post { statusText?.text = "⚡ ${dec.command}" }
+                                        dispatchSingleCommand(dec.command, speculativeTag = true)
+                                    }
+                                    is SpeculativeDecision.None -> {}
+                                }
+                            }
                         }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -573,10 +602,28 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    /** Route voice input as live steering if an autonomous loop is running, otherwise execute normally. */
+    private fun routeVoiceInput(cmd: String) {
+        val low = cmd.lowercase(Locale.US).trim(' ', '.', '!', '?')
+        if (low in setOf("stop", "cancel", "ruko", "halt", "abort")) {
+            stopAll()
+            return
+        }
+        if (agentJob?.isActive == true && !low.startsWith("mute") && !low.startsWith("unmute")) {
+            // Live mid-task guidance: inject into running autonomous agent loop!
+            if (low.startsWith("no ") || low.startsWith("instead ") || low.startsWith("actually ") || low.contains("wait") || low.contains("faster")) {
+                synchronized(steeringQueue) { steeringQueue.addLast(cmd) }
+                setStatus("↪ Steering live: $cmd")
+                return
+            }
+        }
+        handleCommand(cmd)
+    }
+
     private fun isSelfEcho(heard: String): Boolean {
         if (speakingTts) return true
         if (lastSpokenText.isBlank()) return false
-        if (System.currentTimeMillis() - lastSpokenAtMs > 3800L) return false
+        if (System.currentTimeMillis() - lastSpokenAtMs > 3600L) return false
         val h = heard.lowercase(Locale.US).trim()
         return h.length >= 6 && (lastSpokenText.contains(h) || h.contains(lastSpokenText.take(24)))
     }
@@ -605,8 +652,8 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
             }
             try {
                 listening = true
@@ -615,7 +662,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {
                 listening = false
                 destroyRecognizer()
-                scheduleRestartListen(900L)
+                scheduleRestartListen(800L)
             }
         }
     }
@@ -705,18 +752,110 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                     setStatus(out.message, speakIt = idx == steps.lastIndex)
                 }
             }
-            delay(450)
+            delay(280)
         }
     }
 
-    private fun dispatchSingleCommand(cmd: String) {
+    private fun muteBackgroundMic() {
+        continuousMode = false
+        mainHandler.removeCallbacks(restartListenRunnable)
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        listening = false
+        updateLiveButtonUi()
+        setStatus("Mic muted — tap Live to resume")
+    }
+
+    private fun unmuteBackgroundMic() {
+        if (!hasMicPermission()) {
+            setStatus("Allow Mic in SkyLocal app first")
+            return
+        }
+        continuousMode = true
+        updateLiveButtonUi()
+        startListeningOnce()
+        setStatus("Live listening resumed")
+    }
+
+    private suspend fun waitForUiChange(svc: SkyAccessibilityService?, prevSig: Int, maxMs: Long = 600L) {
+        if (svc == null) {
+            delay(260L)
+            return
+        }
+        var elapsed = 0L
+        while (elapsed < maxMs) {
+            delay(80L)
+            elapsed += 80L
+            if (svc.uiSignature() != prevSig) {
+                delay(100L) // Brief settle so new controls render
+                return
+            }
+        }
+    }
+
+    private fun drawAnnotationOnCanvas(kind: String, targetRaw: String, label: String) {
+        val canvas = badgesView ?: return
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val low = targetRaw.lowercase(Locale.US).trim()
+        val svc = SkyAccessibilityService.instance
+
+        val numMatch = Regex("^(?:#|number\\s+)?(\\d+)$").find(low)
+        val node = when {
+            numMatch != null -> svc?.findNodeById(numMatch.groupValues[1].toIntOrNull() ?: -1)
+            else -> svc?.findNodeByLabel(targetRaw)
+        }
+
+        val (tx, ty) = when {
+            node != null -> node.bounds.centerX().toFloat() to node.bounds.centerY().toFloat()
+            low.contains("top left") -> (w * 0.18f) to (h * 0.16f)
+            low.contains("top right") -> (w * 0.82f) to (h * 0.16f)
+            low.contains("bottom left") -> (w * 0.18f) to (h * 0.82f)
+            low.contains("bottom right") -> (w * 0.82f) to (h * 0.82f)
+            low.contains("top") -> (w * 0.50f) to (h * 0.16f)
+            low.contains("bottom") -> (w * 0.50f) to (h * 0.82f)
+            low.contains("left") -> (w * 0.18f) to (h * 0.50f)
+            low.contains("right") -> (w * 0.82f) to (h * 0.50f)
+            else -> (w * 0.50f) to (h * 0.48f)
+        }
+        val radius = if (node != null) (maxOf(node.bounds.width(), node.bounds.height()) * 0.55f).coerceIn(58f, 160f) else 88f
+        mainHandler.post {
+            when (kind) {
+                "arrow" -> canvas.addArrow(w * 0.5f, (ty + 210f).coerceAtMost(h * 0.84f), tx, ty, label = label)
+                "note" -> canvas.addNote(tx, (ty - 60f).coerceAtLeast(150f), label)
+                else -> canvas.addCircle(tx, ty, radius = radius, label = label)
+            }
+        }
+    }
+
+    private fun dispatchSingleCommand(cmd: String, speculativeTag: Boolean = false) {
+        val t0 = System.nanoTime()
         val out = engine.executeLocal(cmd)
+        if (out.clearAnnotationsOnly) badgesView?.clearAnnotationsOnly()
         if (out.clearMarks) badgesView?.clear()
         out.showNumbers?.let { badgesView?.showNodes(it) }
         out.highlightNode?.let { badgesView?.flashHighlight(it) }
 
+        if (out.muteMicAction == "mute") {
+            muteBackgroundMic()
+            return
+        }
+        if (out.muteMicAction == "unmute") {
+            unmuteBackgroundMic()
+            return
+        }
+
+        if (out.annotateKind != null) {
+            drawAnnotationOnCanvas(out.annotateKind, out.annotateTarget ?: "center", out.annotateText.orEmpty())
+            val ms = (System.nanoTime() - t0) / 1_000_000L
+            setStatus("${out.message} • ${ms}ms", speakIt = true)
+            return
+        }
+
         if (out.needsApproval && out.approvalAction != null) {
+            badgesView?.setHalo("approval")
             showApproval(out.message, out.approvalReason) {
+                badgesView?.setHalo("none")
                 val res = out.approvalAction.invoke()
                 setStatus(res, true)
             }
@@ -829,7 +968,9 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         }
 
         LocalBrainClient.recordTurn(cmd, out.message)
-        setStatus(out.message, speakIt = true)
+        val ms = (System.nanoTime() - t0) / 1_000_000L
+        val prefix = if (speculativeTag) "⚡ " else ""
+        setStatus("$prefix${out.message} • ${ms}ms", speakIt = true)
     }
 
     private fun saveLastResultAsNote() {
@@ -1351,29 +1492,41 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
 
     private fun runAutonomousGoal(goal: String) {
         agentJob?.cancel()
+        synchronized(steeringQueue) { steeringQueue.clear() }
         agentJob = scope.launch {
             val svc = SkyAccessibilityService.instance
             val recent = mutableListOf<String>()
             val memories = engine.memory.getMemories()
+            badgesView?.setHalo("running")
             for (step in 1..8) {
                 val pkg = svc?.currentPackage.orEmpty()
                 if (pkg.isNotEmpty() && SkyAccessibilityService.isSensitivePackage(pkg)) {
+                    badgesView?.setHalo("approval")
                     setStatus("Paused on sensitive app ($pkg)", true)
                     return@launch
                 }
-                val nodes = svc?.snapshotUi(36).orEmpty()
-                val summary = nodes.joinToString("\n") { n ->
-                    "[${n.id}] \"${n.label}\"" +
-                        (if (n.editable) " (input)" else "") +
-                        (if (n.isPassword) " (PASSWORD)" else "")
+                val steers = synchronized(steeringQueue) {
+                    val copy = steeringQueue.toList()
+                    steeringQueue.clear()
+                    copy
                 }
-                val modeTag = if (prefs.provider == "on_device") "on-device" else "server"
-                setStatus("Step $step/8: thinking ($modeTag)…")
+                val effectiveGoal = if (steers.isEmpty()) goal else "$goal [USER LIVE GUIDANCE: ${steers.joinToString("; ")}]"
+                val prevSig = svc?.uiSignature() ?: 0
+                val stepStartMs = System.currentTimeMillis()
+                val nodes = svc?.snapshotUi(28).orEmpty()
+                val summary = nodes.filter { it.clickable || it.editable || it.label.length >= 3 }
+                    .joinToString("\n") { n ->
+                        "[${n.id}] \"${n.label}\"" +
+                            (if (n.editable) " (input)" else "") +
+                            (if (n.isPassword) " (PW)" else "")
+                    }
+                val modeTag = if (prefs.provider == "on_device") "local" else "srv"
+                setStatus("Step $step/8 ($modeTag)…")
                 val res = withContext(Dispatchers.IO) {
                     LocalBrainClient.planNextStep(
                         context = this@FloatingOverlayService,
                         prefs = prefs,
-                        goal = goal,
+                        goal = effectiveGoal,
                         appPkg = pkg.ifBlank { "launcher" },
                         controlsSummary = summary,
                         recentSteps = recent,
@@ -1382,6 +1535,7 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
                         maxSteps = 8
                     )
                 }
+                val stepSec = String.format(Locale.US, "%.1fs", (System.currentTimeMillis() - stepStartMs) / 1000.0)
                 val dec = res.getOrElse { err ->
                     // Even without a downloaded GGUF, try live web research so questions still get answered!
                     val web = withContext(Dispatchers.IO) {
@@ -1564,16 +1718,22 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
 
                 if (dec.status == "done" || dec.actionType == "none") {
                     LocalBrainClient.recordTurn(goal, dec.speak.ifBlank { "Done!" })
-                    setStatus(dec.speak.ifBlank { "Done!" }, true)
-                    badgesView?.clear()
+                    badgesView?.setHalo("done")
+                    setStatus("${dec.speak.ifBlank { "Done!" }} • $stepSec", true)
+                    badgesView?.clearAnnotationsOnly()
                     return@launch
                 }
                 if (dec.status == "ask_user") {
+                    badgesView?.setHalo("approval")
                     setStatus(dec.speak.ifBlank { dec.thought }, true)
                     return@launch
                 }
-                delay(650)
+                if (prefs.narrateSteps && dec.speak.isNotBlank()) {
+                    setStatus("${dec.speak} • $stepSec", speakIt = true)
+                }
+                waitForUiChange(svc, prevSig, 600L)
             }
+            badgesView?.setHalo("none")
             setStatus("Finished 8 steps — say next command.", true)
         }
     }
@@ -1705,68 +1865,5 @@ class FloatingOverlayService : Service(), TextToSpeech.OnInitListener {
         }
         approvalCard = card
         wm.addView(card, params)
-    }
-}
-
-private class SomOverlayView(context: Context) : View(context) {
-    private var nodes: List<UiNode> = emptyList()
-    private var highlight: UiNode? = null
-
-    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 5f
-        color = Color.parseColor("#4B8DF8")
-    }
-    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.parseColor("#4B8DF8")
-    }
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 8f
-        color = Color.parseColor("#4B8DF8")
-    }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 30f
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
-
-    fun showNodes(list: List<UiNode>) {
-        nodes = list
-        invalidate()
-    }
-
-    fun flashHighlight(node: UiNode) {
-        highlight = node
-        invalidate()
-        postDelayed({
-            if (highlight === node) {
-                highlight = null
-                invalidate()
-            }
-        }, 1200)
-    }
-
-    fun clear() {
-        nodes = emptyList()
-        highlight = null
-        invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        for (n in nodes) {
-            val rf = RectF(n.bounds)
-            canvas.drawRoundRect(rf, 10f, 10f, boxPaint)
-            val bx = (rf.left + 22f).coerceAtLeast(22f)
-            val by = (rf.top + 22f).coerceAtLeast(22f)
-            canvas.drawCircle(bx, by, 21f, badgePaint)
-            canvas.drawText(n.id.toString(), bx, by + 10f, textPaint)
-        }
-        highlight?.let { h ->
-            canvas.drawRoundRect(RectF(h.bounds), 16f, 16f, ringPaint)
-        }
     }
 }

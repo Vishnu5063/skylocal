@@ -382,4 +382,21 @@ class SkyAccessibilityService : AccessibilityService() {
             }
         }
     }
+
+    /** Fast lightweight signature of visible screen structure for reactive wait-for-change polling. */
+    fun uiSignature(): Int {
+        val root = rootInActiveWindow ?: return 0
+        var h = currentPackage.hashCode()
+        var count = 0
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null || count > 28) return
+            val t = n.text
+            val d = n.contentDescription
+            if (!t.isNullOrEmpty()) { h = 31 * h + t.hashCode(); count++ }
+            else if (!d.isNullOrEmpty()) { h = 31 * h + d.hashCode(); count++ }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(root)
+        return h
+    }
 }

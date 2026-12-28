@@ -20,18 +20,18 @@ Open PowerShell and paste this single line — it downloads SkyLocal, starts Oll
 irm https://raw.githubusercontent.com/Vishnu5063/skylocal/main/setup_all_in_one.ps1 | iex
 ```
 
-### Samsung Galaxy S24 & Tab S9 FE (v5.0 Standalone APK — Zero-Picker Voice PDF, AI Email & Bulk Task Chains!)
-Download **`SkyLocal-S24-v5.0.apk`** (~33 MB) directly on your S24 **and** Tab S9 FE:  
-**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v5.0.apk**
-*(Previous releases in `releases/`: `v4.0`, `v3.0`, `v2.0`, `v1.0`.)*
+### Samsung Galaxy S24 & Tab S9 FE (v6.0 Standalone APK — Skydive Real-Time Edition!)
+Download **`SkyLocal-S24-v6.0.apk`** (~33 MB) directly on your S24 **and** Tab S9 FE:  
+**https://github.com/Vishnu5063/skylocal/raw/main/releases/SkyLocal-S24-v6.0.apk**
+*(Previous releases in `releases/`: `v5.0`, `v4.0`, `v3.0`, `v2.0`, `v1.0`.)*
 1. Install the APK and tap **Download Qwen2.5 3B (1.96 GB — Smartest for S24)**, **1.5B (1.04 GB — Balanced / Fast)**, or **0.5B (468 MB — Ultra Fast / Tab S9 FE)** once — embedded `llama.cpp`, **no PC, no cloud, zero token limits**.
-2. Enable the one-time permissions: **Screen Control & Vision (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Allow Floating Bar Over Apps**, **Allow Mic, Contacts & Alerts**, and **Allow All Files Access** *(lets voice commands scan Downloads/Documents/WhatsApp/Telegram automatically with zero picker!)*.
-3. Tap **Start Floating Bar** (`Live ●` listens continuously; tap **`See`** anytime to analyze the live screen):
-   - **Bulk Chained Tasks (one sentence!):** `"merge resume and marksheet pdfs and email them to hr@company.com"`, `"summarize invoice pdf and save as note"`, `"set alarm 7 am and flashlight off and close all apps"`
-   - **Zero-Picker PDF & DOCX:** `"find docx"`, `"open resume pdf"`, `"summarize invoice pdf"` *(digital + scanned PDFs via OCR)*, `"merge resume and cover letter pdfs"`, `"merge latest 2 pdfs"`, `"open it"`
-   - **AI Email Drafting, WhatsApp & Calls:** `"write an email to hr@company.com saying I need leave tomorrow"`, `"whatsapp Rahul saying reached home"` *(opens direct chat)*, `"call Mom"` *(always shows Allow/Deny confirmation before sending/dialing)*
-   - **One-Word Workflows (Opensky-style):** `"morning"`, `"clean phone"`, `"save workflow study as open YouTube and volume down"`, `"run study"`
-   - **Screen Vision, Live Research & Apps:** `"what is on screen"`, `"analyze screen"`, `"research ..."`, `"latest news India"`, `"follow AI news"`, `"brief me"`, `"open YouTube"`, `"close YouTube"`, `"close all apps"`, `"stop"` / `"ruko"`
+2. Enable the one-time permissions: **Screen Control & Vision (Accessibility)** *(on One UI Android 14+, first tap Settings → Apps → SkyLocal → ⋮ → Allow restricted settings)*, **Allow Floating Bar Over Apps**, **Allow Mic, Contacts & Alerts**, and **Allow All Files Access** *(lets voice commands scan Downloads/Documents/WhatsApp/Telegram with zero picker!)*.
+3. Tap **Start Floating Bar** — **SkyLocal v6.0** runs Skydive-style real-time control over every app:
+   - **Acts Before You Finish Speaking (`SpeculativeRunner`):** safe commands (`open YouTube`, `close YouTube`, `scroll down`, `show numbers`, `flashlight on/off`, `stop`) fire as soon as partial speech stabilizes, saving ~1s per turn while **strictly blocking** premature calls, texts, emails, merges, or notes. Compound tails (`"open YouTube and search lofi"`) execute without duplicating!
+   - **Live Gliding Cursor, Arrows, Circles & Edge Halo (`SkydiveCanvasView`):** `"circle Search"`, `"arrow to top right"`, `"point to 4"`, `"annotate Search saying tap here"`, `"sticky note check this"`, `"clear annotations"`
+   - **Real-Time Guidance & Safety Controls:** `"no, instead ..."` steers running loops live; **`Mute mic` / `Unmute mic`** silences background listening *without* killing running tasks; **`Stop` / `ruko`** cancels mid-sentence; optional **Accessibility Mode** (narrate every step + larger bar text).
+   - **Faster Reactive Loop:** 60s `AppIndexCache` (`<1 ms` app lookups), compact prompt budget, 4–6 CPU threads (`contextSize=1536`), reactive `uiSignature()` polling instead of blind sleeps, plus live `ms` / `s` timing badges.
+   - **Full v5.0 Bulk Voice Toolkit Included:** `"merge resume and marksheet pdfs and email them to hr@company.com"`, `"summarize invoice pdf and save as note"`, `"write an email to hr@company.com saying I need leave tomorrow"`, `"whatsapp Rahul saying reached home"`, `"morning"`, `"clean phone"`, `"See"` / `"what is on screen"`, `"research ..."`, `"follow AI news"`, `"brief me"`.
 4. *(Optional)* Switch provider in **5. Voice, Safety & Optional Vision Server** to **PC Ollama** (`qwen3-vl:2b`) or an **OpenAI-Compatible Server** (URL + model + API key) for multimodal image vision and larger models.
 
 ### 1. Start the App (Manual / Already Downloaded)

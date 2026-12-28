@@ -253,3 +253,37 @@ def test_skydive_agent_loop_steering_and_stall():
     assert "agent" in st.json()
 
 
+def test_skydive_speculative_mute_and_annotations():
+    from backend.intent_router import evaluate_partial_intent
+
+    # Safe speculative partials fire immediately
+    assert evaluate_partial_intent("stop").kind == "stop"
+    assert evaluate_partial_intent("scroll down").kind == "scroll"
+    assert evaluate_partial_intent("arrow to top right").args["kind"] == "arrow"
+    assert evaluate_partial_intent("mute mic").args["muted"] is True
+    assert evaluate_partial_intent("unmute mic").args["muted"] is False
+    assert evaluate_partial_intent("open youtube").kind == "open_url"
+
+    # Unsafe / incomplete / compound partials NEVER fire early
+    assert evaluate_partial_intent("run rm -rf") is None
+    assert evaluate_partial_intent("note buy milk") is None
+    assert evaluate_partial_intent("click 4") is None
+    assert evaluate_partial_intent("open youtube and search lofi") is None
+    assert evaluate_partial_intent("open youtube and") is None
+
+    # End-to-end FastAPI test for /api/intent/partial
+    client = TestClient(app)
+    r_unsafe = client.post("/api/intent/partial", json={"text": "note secret"})
+    assert r_unsafe.status_code == 200 and r_unsafe.json()["fired"] is False
+
+    r_mute = client.post("/api/intent/partial", json={"text": "mute mic"})
+    assert r_mute.status_code == 200 and r_mute.json()["fired"] is True and r_mute.json()["kind"] == "mute_mic"
+    assert r_mute.json()["latency_ms"] < 200
+
+    r_arrow = client.post("/api/intent/partial", json={"text": "arrow to top right"})
+    assert r_arrow.status_code == 200 and r_arrow.json()["fired"] is True
+    client.delete("/api/screen/annotations")
+    client.post("/api/intent/partial", json={"text": "unmute mic"})
+    # Verify agent state exposes avg_step_ms
+    st = client.get("/api/agent/status").json()
+    assert "avg_step_ms" in st["agent"]

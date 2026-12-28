@@ -50,4 +50,16 @@ class Prefs(context: Context) {
     var researchAlertsEnabled: Boolean
         get() = sp.getBoolean("research_alerts_enabled", true)
         set(value) = sp.edit().putBoolean("research_alerts_enabled", value).apply()
+
+    var speculativeEnabled: Boolean
+        get() = sp.getBoolean("speculative_enabled", true)
+        set(value) = sp.edit().putBoolean("speculative_enabled", value).apply()
+
+    var narrateSteps: Boolean
+        get() = sp.getBoolean("narrate_steps", false)
+        set(value) = sp.edit().putBoolean("narrate_steps", value).apply()
+
+    var largeOverlay: Boolean
+        get() = sp.getBoolean("large_overlay", false)
+        set(value) = sp.edit().putBoolean("large_overlay", value).apply()
 }

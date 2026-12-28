@@ -44,8 +44,14 @@ def route_intent(raw_text: str, workflows: list[dict[str, Any]] | None = None) -
         return RoutedIntent("stop", {}, 1.0, "stop")
 
     # Clear screen annotations
-    if low in {"clear", "clear screen", "clear overlay", "clear marks", "hide marks", "clear annotations"}:
+    if low in {"clear", "clear screen", "clear overlay", "clear marks", "hide marks", "clear annotations", "clear drawing"}:
         return RoutedIntent("clear_overlay", {}, 1.0, "clear_overlay")
+
+    # Separate Mute Mic vs Stop Task (OpenAI Skydive safety control parity)
+    if low in {"mute mic", "mute background", "mute listening", "stop listening", "pause mic"}:
+        return RoutedIntent("mute_mic", {"muted": True}, 1.0, "mute_mic")
+    if low in {"unmute mic", "unmute", "resume listening", "start listening"}:
+        return RoutedIntent("mute_mic", {"muted": False}, 1.0, "unmute_mic")
 
     # Help / capabilities
     if low in {"help", "what can you do", "commands"}:
@@ -74,10 +80,14 @@ def route_intent(raw_text: str, workflows: list[dict[str, Any]] | None = None) -
     if m:
         return RoutedIntent("click_element", {"element_id": int(m.group(1))}, 1.0, "click_number")
 
-    # On-screen visual annotations: circle/point/label/note
+    # On-screen visual annotations: circle/arrow/point/label/note
     m = re.match(r"^(?:label|sticky|overlay note)\s+(.+)$", text, re.IGNORECASE)
     if m:
         return RoutedIntent("annotate", {"kind": "note", "text": m.group(1).strip()}, 1.0, "annotate_note")
+
+    m = re.match(r"^(?:arrow to|draw arrow to)\s+(top left|top right|bottom left|bottom right|center|middle|left|right|top|bottom)$", low)
+    if m:
+        return RoutedIntent("annotate", {"kind": "arrow", "region": m.group(1)}, 1.0, "annotate_arrow")
 
     m = re.match(r"^(?:circle|highlight|point to)\s+(top left|top right|bottom left|bottom right|center|middle|left|right|top|bottom)$", low)
     if m:
@@ -227,3 +237,37 @@ def route_intent(raw_text: str, workflows: list[dict[str, Any]] | None = None) -
                     return RoutedIntent("workflow", {"workflow_id": wf["id"], "variables": vars_map}, 0.98, f"wf:{wf['id']}")
 
     return None
+
+
+SAFE_SPECULATIVE_KINDS = {
+    "stop",
+    "mute_mic",
+    "clear_overlay",
+    "scroll",
+    "som_scan",
+    "annotate",
+    "hotkey",
+    "android_swipe",
+    "android_key",
+}
+
+
+def evaluate_partial_intent(partial_text: str) -> RoutedIntent | None:
+    """Return a RoutedIntent ONLY if it is safe, reversible, and idempotent to run mid-sentence."""
+    clean = partial_text.strip()
+    if len(clean) < 3:
+        return None
+    low = clean.lower()
+    if any(tok in low for tok in (" and ", " then ", ",")):
+        return None
+    if low.rsplit(" ", 1)[-1] in {"to", "the", "on", "in", "for", "with", "about", "saying"}:
+        return None
+    intent = route_intent(clean)
+    if intent is None:
+        return None
+    if intent.kind in SAFE_SPECULATIVE_KINDS:
+        return intent
+    if intent.kind == "open_url" and intent.matched_rule == "open_site":
+        return intent
+    return None
+
